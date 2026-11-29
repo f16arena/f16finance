@@ -76,6 +76,8 @@ type Body =
       payload: {
         date: string
         operator_id: string | null
+        /** Необязателен: старые клиенты (iOS/Android) смену не присылают — тогда она не меняется. */
+        shift?: 'day' | 'night' | null
         cash_amount: number | null
         kaspi_amount: number | null
         kaspi_before_midnight: number | null
@@ -387,12 +389,21 @@ export async function POST(req: Request) {
       if (existingError) throw existingError
       await assertCompanyInScope(access, existing.company_id)
 
+      const requestedShift = body.payload.shift
+      if (requestedShift != null && requestedShift !== 'day' && requestedShift !== 'night') {
+        return json({ error: 'Смена может быть только дневной или ночной' }, 400)
+      }
+      const nextShift: 'day' | 'night' | null = requestedShift ?? existing.shift ?? null
+
       const updatePayload = {
         date: body.payload.date,
         operator_id: body.payload.operator_id || null,
+        ...(requestedShift ? { shift: requestedShift } : {}),
         cash_amount: body.payload.cash_amount ?? 0,
         kaspi_amount: body.payload.kaspi_amount ?? 0,
-        kaspi_before_midnight: body.payload.kaspi_before_midnight ?? null,
+        // «Безнал до полуночи» есть только у ночной смены: при переводе в дневную
+        // его нужно сбросить, иначе суточная разбивка безнала посчитает лишнее.
+        kaspi_before_midnight: nextShift === 'night' ? (body.payload.kaspi_before_midnight ?? null) : null,
         online_amount: body.payload.online_amount ?? 0,
         card_amount: body.payload.card_amount ?? 0,
         comment: body.payload.comment?.trim() || null,
@@ -410,6 +421,7 @@ export async function POST(req: Request) {
           previous: {
             date: existing.date,
             operator_id: existing.operator_id,
+            shift: existing.shift,
             cash_amount: existing.cash_amount,
             kaspi_amount: existing.kaspi_amount,
             online_amount: existing.online_amount,

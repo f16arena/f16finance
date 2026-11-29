@@ -367,6 +367,7 @@ export default function IncomePage() {
   useModalEscape(!!editingIncome, () => setEditingIncome(null))
   const [editIncomeDate, setEditIncomeDate] = useState('')
   const [editIncomeOperatorId, setEditIncomeOperatorId] = useState<string>('none')
+  const [editIncomeShift, setEditIncomeShift] = useState<Shift>('day')
   const [editCashDraft, setEditCashDraft] = useState('')
   const [editKaspiDraft, setEditKaspiDraft] = useState('')
   const [editKaspiBeforeMidnightDraft, setEditKaspiBeforeMidnightDraft] = useState('')
@@ -739,6 +740,7 @@ export default function IncomePage() {
     setEditingIncome(row)
     setEditIncomeDate(row.date)
     setEditIncomeOperatorId(row.operator_id || 'none')
+    setEditIncomeShift(row.shift === 'night' ? 'night' : 'day')
     setEditCashDraft(String(row.cash_amount ?? 0))
     setEditKaspiDraft(String(row.kaspi_amount ?? 0))
     setEditKaspiBeforeMidnightDraft(row.kaspi_before_midnight != null ? String(row.kaspi_before_midnight) : '')
@@ -764,12 +766,13 @@ export default function IncomePage() {
 
     setSavingIncomeEdit(true)
     try {
-      const kaspiBeforeMidnight = editingIncome?.shift === 'night' && editKaspiBeforeMidnightDraft.trim() !== ''
+      const kaspiBeforeMidnight = editIncomeShift === 'night' && editKaspiBeforeMidnightDraft.trim() !== ''
         ? (parseMoneyInput(editKaspiBeforeMidnightDraft) ?? null)
         : null
       const payload = {
         date: editIncomeDate,
         operator_id: editIncomeOperatorId === 'none' ? null : editIncomeOperatorId,
+        shift: editIncomeShift,
         cash_amount: parseMoneyInput(editCashDraft) ?? 0,
         kaspi_amount: parseMoneyInput(editKaspiDraft) ?? 0,
         kaspi_before_midnight: kaspiBeforeMidnight,
@@ -807,6 +810,7 @@ export default function IncomePage() {
     editCommentDraft,
     editIncomeDate,
     editIncomeOperatorId,
+    editIncomeShift,
     editKaspiDraft,
     editKaspiBeforeMidnightDraft,
     editOnlineDraft,
@@ -1374,6 +1378,40 @@ export default function IncomePage() {
                     </select>
                   </label>
 
+                  <div className="space-y-2 text-sm text-body md:col-span-2">
+                    <span>Смена</span>
+                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Смена">
+                      {([
+                        { value: 'day', label: 'День', Icon: Sun },
+                        { value: 'night', label: 'Ночь', Icon: Moon },
+                      ] as const).map(({ value, label, Icon }) => {
+                        const active = editIncomeShift === value
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => setEditIncomeShift(value)}
+                            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 font-medium transition-colors ${
+                              active
+                                ? 'border-primary bg-primary/10 text-foreground'
+                                : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            <Icon className={`h-4 w-4 ${value === 'day' ? 'text-orange-500' : 'text-violet-500'}`} />
+                            {label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {editingIncome.shift && editIncomeShift !== editingIncome.shift && (
+                      <p className="text-xs text-muted-foreground">
+                        Запись перейдёт из {editingIncome.shift === 'night' ? 'ночной' : 'дневной'} смены в {editIncomeShift === 'night' ? 'ночную' : 'дневную'} — зарплата оператора за эту дату пересчитается по новой смене.
+                      </p>
+                    )}
+                  </div>
+
                   <label className="space-y-2 text-sm text-body">
                     <span>Наличные</span>
                     <MoneyInput value={editCashDraft} onValueChange={setEditCashDraft} className="w-full rounded-lg border-border bg-card px-3 py-2 text-foreground focus:border-amber-500/40" />
@@ -1384,7 +1422,7 @@ export default function IncomePage() {
                     <MoneyInput value={editKaspiDraft} onValueChange={setEditKaspiDraft} className="w-full rounded-lg border-border bg-card px-3 py-2 text-foreground focus:border-amber-500/40" />
                   </label>
 
-                  {editingIncome?.shift === 'night' && (
+                  {editIncomeShift === 'night' && (
                     <label className="space-y-2 text-sm text-body md:col-span-2">
                       <span className="flex items-center gap-2">
                         {cashLabels.providerName} до 00:00
