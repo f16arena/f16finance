@@ -8,6 +8,7 @@ import {
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { Button } from '@/components/ui/button'
 import { StoreChip, StoreStat, StoreStatGrid, StoreSection, storeCard } from '@/components/store/store-ui'
+import { StoreMonthlyReportCard } from '@/components/store/monthly-report-card'
 
 type InsightProduct = {
   item_id: string; name: string; soldQty: number; revenue: number; profit: number
@@ -145,6 +146,8 @@ export default function StoreInsightsPage() {
           </div>
         }
       />
+
+      <StoreMonthlyReportCard />
 
       {loading && !data ? (
         <div className={`${storeCard} flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground`}>
