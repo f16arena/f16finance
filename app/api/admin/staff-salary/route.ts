@@ -590,7 +590,7 @@ export async function GET(req: Request) {
     const expensesQuery = () =>
       fetchAllPages(supabase, {
         table: 'expenses',
-        columns: 'id, source_type, source_id',
+        columns: 'id, source_type, source_id, company_id, date',
         order: 'created_at',
         scope: (query: any) => {
           const scoped = query.in('source_type', ['salary_payment', 'salary_advance'])
@@ -627,6 +627,19 @@ export async function GET(req: Request) {
         .map((row) => String(row?.source_id || ''))
         .filter((value) => value.startsWith('staff:')),
     )
+    // Точка сотрудника — та, с которой проведена его последняя выплата зарплаты:
+    // отдельной привязки сотрудника к точке в базе нет.
+    const staffCompanyIds: Record<string, string> = {}
+    const staffCompanyDate: Record<string, string> = {}
+    for (const row of expenseRows) {
+      const match = String(row?.source_type || '') === 'salary_payment' ? /^staff:([^:]+):/.exec(String(row?.source_id || '')) : null
+      const companyId = String(row?.company_id || '')
+      const date = String(row?.date || '')
+      if (!match || !companyId || date < (staffCompanyDate[match[1]] || '')) continue
+      staffCompanyIds[match[1]] = companyId
+      staffCompanyDate[match[1]] = date
+    }
+
     const missingPaymentExpenseCount = [...expectedPaymentSourceIds].filter((id) => !actualPaymentSourceIds.has(id)).length
     const orphanPaymentExpenseCount = [...actualPaymentSourceIds].filter((id) => !expectedPaymentSourceIds.has(id)).length
 
@@ -672,6 +685,7 @@ export async function GET(req: Request) {
       salaryRules: rulesRes.data ?? [],
       // График выплат организации: страница строит по нему периоды и подписи.
       paySchedule,
+      staffCompanyIds,
       consistency: {
         has_issues:
           missingPaymentExpenseCount > 0 ||

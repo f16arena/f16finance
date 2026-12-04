@@ -4,7 +4,8 @@ import { NextResponse } from 'next/server'
 
 import { addDaysISO } from '@/lib/core/date'
 import { DEFAULT_OPERATOR_PAY_SCHEDULE, isDefaultOperatorPaySchedule, type OperatorPaySchedule } from '@/lib/core/org-settings'
-import { operatorPayPeriodFor } from '@/lib/domain/operator-pay-period'
+import { operatorPayPeriodFor, shiftOperatorPayPeriod } from '@/lib/domain/operator-pay-period'
+import { getOperatorDisplayName } from '@/lib/core/operator-name'
 import { getOrgSettings } from '@/lib/server/org-settings'
 import { calculateOperatorWeekSummary, type SalaryOperatorMeta, type SalaryWeekCompanyAllocation } from '@/lib/domain/salary'
 import { evaluatePointRules, pointRuleActiveOn, type PointRuleRow } from '@/lib/domain/point-rules'
@@ -1291,6 +1292,107 @@ export async function GET(req: Request) {
           },
         },
       })
+    }
+
+    // Начислено операторам по точкам за произвольный период (месяц, квартал, год).
+    // Считается теми же расчётными периодами, что ведомость: каждый период — своим
+    // расчётом со своими правилами, крайние обрезаются по датам. Начислено = за смены
+    // + бонусы − штрафы; долги и авансы — удержания, в начисление не входят.
+    if (view === 'accrual') {
+      const dateFrom = normalizeIsoDate(url.searchParams.get('dateFrom'))
+      const dateTo = normalizeIsoDate(url.searchParams.get('dateTo'))
+      if (!dateFrom || !dateTo || dateFrom > dateTo) return json({ error: 'dateFrom и dateTo обязательны' }, 400)
+      if (dateTo > addDaysISO(dateFrom, 740)) return json({ error: 'Период не длиннее двух лет' }, 400)
+      if (!access.isSuperAdmin && (!allowedOperatorIds || allowedOperatorIds.length === 0)) {
+        return json({ ok: true, data: { dateFrom, dateTo, points: [] } })
+      }
+
+      const supabase = createAdminSupabaseClient()
+      let operatorsQuery = supabase
+        .from('operators')
+        .select('id,name,short_name,is_active,telegram_chat_id,operator_profiles(*)')
+        .eq('is_admin_staff', false)
+        .order('name')
+      if (allowedOperatorIds) operatorsQuery = operatorsQuery.in('id', allowedOperatorIds)
+      const [references, pointRules, operatorsRes] = await Promise.all([
+        listSalaryReferenceData(supabase, { companyIds: allowedCompanyIds || null }),
+        listSalaryPointRules(supabase, allowedCompanyIds || null),
+        operatorsQuery,
+      ])
+      if (operatorsRes.error) throw operatorsRes.error
+      const operatorMetas = ((operatorsRes.data || []) as any[]).map(mapOperatorMeta).filter(Boolean) as SalaryOperatorMeta[]
+      const operatorIds = operatorMetas.map((o) => o.id)
+
+      const schedule = currentPaySchedule()
+      const periods: Array<{ start: string; from: string; to: string }> = []
+      let cursor = operatorPayPeriodFor(dateFrom, schedule)
+      for (let guard = 0; cursor && cursor.start <= dateTo && guard < 400; guard += 1) {
+        periods.push({ start: cursor.start, from: cursor.start < dateFrom ? dateFrom : cursor.start, to: cursor.end > dateTo ? dateTo : cursor.end })
+        const next = shiftOperatorPayPeriod(cursor, 1, schedule)
+        if (next.start <= cursor.start) break
+        cursor = next
+      }
+
+      type AccrualRow = { id: string; name: string; shifts: number; base: number; bonus: number; fine: number; accrued: number }
+      const byPoint = new Map<string, { name: string; rows: Map<string, AccrualRow> }>()
+      for (let i = 0; i < periods.length; i += 6) {
+        const chunk = periods.slice(i, i + 6)
+        const loaded = await Promise.all(
+          chunk.map((period) =>
+            listOperatorsSalaryData(supabase, { operatorIds, dateFrom: period.from, dateTo: period.to, debtsByDate: true, companyIds: allowedCompanyIds || null }),
+          ),
+        )
+        chunk.forEach((period, idx) => {
+          for (const operator of operatorMetas) {
+            const data = loaded[idx].get(operator.id)
+            if (!data || (data.incomes.length === 0 && data.adjustments.length === 0)) continue
+            const { summary } = applySalaryPointRules({
+              summary: calculateOperatorWeekSummary({
+                operatorId: operator.id,
+                operator,
+                companies: references.companies,
+                rules: references.rules,
+                seniorityTiers: references.seniorityTiers,
+                shiftRules: (pointRules.shiftRules || []) as PointRuleRow[],
+                assignments: references.assignments,
+                incomes: data.incomes,
+                adjustments: data.adjustments,
+                debts: data.debts,
+              }),
+              rules: pointRules.weekRules || [],
+              weekStart: period.start,
+            })
+            for (const a of summary.companyAllocations) {
+              // Ручной долг исторически лежит внутри штрафов — в начисление он не входит
+              const fine = Math.max(0, a.fineAmount - (a.manualDebtAmount || 0))
+              const shifts = summary.shifts.filter((sh) => sh.companyId === a.companyId).length
+              if (!shifts && !Math.round(a.accruedAmount) && !Math.round(a.bonusAmount) && !Math.round(fine)) continue
+              const point = byPoint.get(a.companyId) || { name: a.companyName || a.companyCode || 'Без точки', rows: new Map<string, AccrualRow>() }
+              const row = point.rows.get(operator.id) || { id: operator.id, name: getOperatorDisplayName(operator as any), shifts: 0, base: 0, bonus: 0, fine: 0, accrued: 0 }
+              row.shifts += shifts
+              row.base += a.accruedAmount
+              row.bonus += a.bonusAmount
+              row.fine += fine
+              row.accrued += a.accruedAmount + a.bonusAmount - fine
+              point.rows.set(operator.id, row)
+              byPoint.set(a.companyId, point)
+            }
+          }
+        })
+      }
+
+      const points = Array.from(byPoint, ([id, point]) => {
+        const rows = Array.from(point.rows.values())
+          .map((r) => ({ ...r, base: roundMoney(r.base), bonus: roundMoney(r.bonus), fine: roundMoney(r.fine), accrued: roundMoney(r.accrued) }))
+          .sort((x, y) => y.accrued - x.accrued || x.name.localeCompare(y.name, 'ru'))
+        const total = rows.reduce(
+          (acc, r) => ({ ...acc, shifts: acc.shifts + r.shifts, base: acc.base + r.base, bonus: acc.bonus + r.bonus, fine: acc.fine + r.fine, accrued: acc.accrued + r.accrued }),
+          { id, name: point.name, shifts: 0, base: 0, bonus: 0, fine: 0, accrued: 0 },
+        )
+        return { id, name: point.name, rows, total }
+      }).sort((x, y) => y.total.accrued - x.total.accrued)
+
+      return json({ ok: true, data: { dateFrom, dateTo, points } })
     }
 
     if (view === 'operatorWeekly') {
