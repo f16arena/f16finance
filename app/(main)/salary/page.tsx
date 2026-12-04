@@ -25,6 +25,7 @@ import { toast } from '@/components/ui/use-toast'
 import { addDaysISO, formatRuDate, todayISO } from '@/lib/core/date'
 import { formatMoney } from '@/lib/core/format'
 import { getOperatorDisplayName } from '@/lib/core/operator-name'
+import { AccrualByPoint } from './accrual-by-point'
 import { getStaffRoleLabel } from '@/lib/core/access'
 import {
   calcStaffToPay,
@@ -725,7 +726,7 @@ export default function SalaryPage() {
     }
   }
   const sendAll = async () => { if (loading || broadcastSending || !broadcastTargets.length) return; setBroadcastSending(true); setBroadcastDone(0); setBroadcastTotal(broadcastTargets.length); setBroadcastErrors([]); setError(null); try { for (let i = 0; i < broadcastTargets.length; i += 1) { const item = broadcastTargets[i]; try { const res = await fetch('/api/telegram/salary-snapshot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operatorId: item.operator.id, dateFrom: weekStart, dateTo: weekEnd, weekStart }) }); const json = await res.json().catch(() => null); if (!res.ok) setBroadcastErrors((prev) => [...prev, `${getOperatorDisplayName(item.operator)}: ${json?.error || `HTTP ${res.status}`}`]) } catch (e: any) { setBroadcastErrors((prev) => [...prev, `${getOperatorDisplayName(item.operator)}: ${e?.message || 'ошибка'}`]) } setBroadcastDone(i + 1); await new Promise((r) => setTimeout(r, 250)) } } finally { setBroadcastSending(false) } }
-  const [tab, setTab] = useState<'operators' | 'operator-events' | 'staff' | 'events'>('operators')
+  const [tab, setTab] = useState<'operators' | 'operator-events' | 'accrual' | 'staff' | 'events'>('operators')
   const [markDebtId, setMarkDebtId] = useState<string | null>(null)
   const [markDebtSaving, setMarkDebtSaving] = useState(false)
   const [payDebtModal, setPayDebtModal] = useState<{ staff: StaffMember; amount: number } | null>(null)
@@ -1240,9 +1241,9 @@ export default function SalaryPage() {
             accent="emerald"
             icon={<Wallet className="h-5 w-5" aria-hidden />}
             actions={
-              tab === 'operators' ? (
+              tab === 'operators' || tab === 'accrual' ? (
                 <>
-                  {can('salary.send_telegram') && (
+                  {tab === 'operators' && can('salary.send_telegram') && (
                   <Button
                     type="button"
                     onClick={() => setBroadcastConfirm(true)}
@@ -1253,7 +1254,7 @@ export default function SalaryPage() {
                     {broadcastSending ? `${broadcastDone}/${broadcastTotal}` : 'Всем'}
                   </Button>
                   )}
-                  {can('salary.export') && (
+                  {tab === 'operators' && can('salary.export') && (
                     <Button
                       type="button"
                       variant="outline"
@@ -1335,6 +1336,15 @@ export default function SalaryPage() {
                   >
                     Лента операторов
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'accrual'}
+                    onClick={() => setTab('accrual')}
+                    className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${tab === 'accrual' ? 'bg-white dark:bg-white/10 text-foreground' : 'text-muted-foreground hover:text-slate-700 dark:hover:text-slate-200'}`}
+                  >
+                    Выгрузка по точкам
+                  </button>
                   {canViewStaffSalary && (
                     <button
                       type="button"
@@ -1356,7 +1366,7 @@ export default function SalaryPage() {
                     Лента событий
                   </button>
                 </div>
-                {tab === 'operators' || tab === 'operator-events' ? (
+                {tab === 'operators' || tab === 'operator-events' || tab === 'accrual' ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                     <span className="rounded-full border border-border bg-white dark:bg-white/5 px-3 py-1">
                       {periodNoun}:{' '}
@@ -1385,6 +1395,17 @@ export default function SalaryPage() {
           />
 
           {(error || loadError) ? <Card className="border-red-500/30 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-200">{error || loadError}</Card> : null}
+
+          {/* Начислено операторам по точкам за выбранный период — без долгов и авансов */}
+          {tab === 'accrual' && (
+            <AccrualByPoint
+              operators={data?.operators || []}
+              period={weekStart ? `${periodNoun} ${formatRuDate(weekStart)} — ${formatRuDate(weekEnd)}` : periodNoun}
+              fileTag={weekStart}
+              canExport={can('salary.export')}
+              loading={loading || refreshing}
+            />
+          )}
 
           {/* ── OPERATORS TAB ───────────────────────────────────────────────── */}
           {/* Ведомость операторов за неделю — как у административных сотрудников: */}
