@@ -17,6 +17,8 @@ import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/se
  *   GET /api/admin/profitability/summary?from=2026-01&to=2026-08
  *     [&include_extra=1]   — F16 Extra в итогах (по умолчанию нет, как в /income)
  *     [&with_previous=1]   — досчитать месяц до периода для сравнения
+ *     [&compare_from=2025-01&compare_to=2025-08] — сравнить с целым периодом:
+ *                            `previous` станет суммой его месяцев
  *
  * `months` — формат приложения (apple/OrdaKit, PnlReport). Остальное — для
  * страницы: точки, статьи, сверка, неполные месяцы.
@@ -73,8 +75,13 @@ export async function GET(req: Request) {
     if (!access.isSuperAdmin && !orgId) return json({ ok: true, data: empty })
     const orgFilterId = orgId || '00000000-0000-0000-0000-000000000000'
 
-    const firstMonth = withPrevious ? shiftMonth(from, -1) : from
-    const months = monthsBetween(firstMonth, to)
+    // Период сравнения целиком (квартал к кварталу, год к году) — он должен кончаться до from
+    const compareFrom = normalizeMonth(url.searchParams.get('compare_from'))
+    const compareTo = normalizeMonth(url.searchParams.get('compare_to'))
+    const compare = compareFrom && compareTo && compareFrom <= compareTo && compareTo < from ? { from: compareFrom, to: compareTo } : null
+
+    const firstMonth = compare ? compare.from : withPrevious ? shiftMonth(from, -1) : from
+    const months = compare ? [...monthsBetween(compare.from, compare.to), ...monthsBetween(from, to)] : monthsBetween(firstMonth, to)
     const dateFrom = `${firstMonth}-01`
     const dateTo = monthEnd(to)
     const scopeIn = (q: any) => (companyScope.allowedCompanyIds !== null ? q.in('company_id', companyScope.allowedCompanyIds) : q)
@@ -131,6 +138,7 @@ export async function GET(req: Request) {
       categoryGroups,
       months,
       visibleFrom: from,
+      compare,
       includeExtra,
     })
 

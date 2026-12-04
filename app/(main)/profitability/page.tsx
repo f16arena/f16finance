@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * ОПиУ — отчёт о прибылях и убытках за месяц.
+ * ОПиУ — отчёт о прибылях и убытках за месяц, квартал, полугодие, год или свой период;
+ * рядом — прошлый такой же период или тот же период год назад.
  *
  * Только из журналов: выручка — как в «Доходах», расходы — как в «Расходах»
  * (отклонённые не считаются), налог — из журнала расходов. Ручных поправок нет,
@@ -12,7 +13,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ChevronRight, Download, Landmark, Loader2, Plus, Scale, Store, Trash2 } from 'lucide-react'
+import { AlertTriangle, CalendarDays, ChevronRight, Download, Landmark, Loader2, Plus, Scale, Store, Trash2 } from 'lucide-react'
 
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { PageSkeleton } from '@/components/skeleton'
@@ -47,7 +48,54 @@ const monthLabel = (month: string) => {
   const name = MONTHS[m - 1] || month
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${y}`
 }
-const monthOptions = () => Array.from({ length: 36 }, (_, i) => shiftMonth(currentMonth(), -i))
+const monthOptions = () => Array.from({ length: 60 }, (_, i) => shiftMonth(currentMonth(), -i))
+
+// ─── Период: месяц, квартал, полугодие, год или свой ────────────────────────
+
+type PeriodKind = 'month' | 'quarter' | 'half' | 'year' | 'custom'
+type CompareMode = 'prev' | 'yoy'
+const KIND_LABEL: Record<PeriodKind, string> = { month: 'Месяц', quarter: 'Квартал', half: 'Полугодие', year: 'Год', custom: 'Свой период' }
+const KIND_SIZE: Record<Exclude<PeriodKind, 'custom'>, number> = { month: 1, quarter: 3, half: 6, year: 12 }
+/** Сколько последних периодов предлагать в списке */
+const KIND_COUNT: Record<Exclude<PeriodKind, 'custom'>, number> = { month: 60, quarter: 20, half: 10, year: 5 }
+
+const monthsCount = (from: string, to: string) => {
+  const [fy, fm] = from.split('-').map(Number)
+  const [ty, tm] = to.split('-').map(Number)
+  return (ty - fy) * 12 + (tm - fm) + 1
+}
+/** Первый месяц квартала / полугодия / года, в который попадает месяц */
+const blockStart = (month: string, size: number) => {
+  const [y, m] = month.split('-').map(Number)
+  return `${y}-${String(Math.floor((m - 1) / size) * size + 1).padStart(2, '0')}`
+}
+const blockOptions = (kind: Exclude<PeriodKind, 'custom'>) => {
+  const size = KIND_SIZE[kind]
+  const first = blockStart(currentMonth(), size)
+  return Array.from({ length: KIND_COUNT[kind] }, (_, i) => shiftMonth(first, -i * size))
+}
+/** «Ноябрь 2026», «4 квартал 2026», «2 полугодие 2026», «2026 год», «Январь — сентябрь 2026» */
+const rangeLabel = (from: string, to: string) => {
+  if (from === to) return monthLabel(from)
+  const [fy, fm] = from.split('-').map(Number)
+  const [ty, tm] = to.split('-').map(Number)
+  if (fy === ty) {
+    const n = tm - fm + 1
+    if (n === 12) return `${fy} год`
+    if (n === 6 && (fm === 1 || fm === 7)) return `${fm === 1 ? 1 : 2} полугодие ${fy}`
+    if (n === 3 && (fm - 1) % 3 === 0) return `${(fm - 1) / 3 + 1} квартал ${fy}`
+    const first = MONTHS[fm - 1]
+    return `${first.charAt(0).toUpperCase()}${first.slice(1)} — ${MONTHS[tm - 1]} ${fy}`
+  }
+  return `${monthLabel(from)} — ${monthLabel(to).toLowerCase()}`
+}
+/** «01.10.2026 — 31.12.2026» — что выбрать на /income и /expenses */
+const datesLabel = (from: string, to: string) => {
+  const [fy, fm] = from.split('-').map(Number)
+  const [ty, tm] = to.split('-').map(Number)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `01.${pad(fm)}.${fy} — ${pad(new Date(ty, tm, 0).getDate())}.${pad(tm)}.${ty}`
+}
 
 const money = (v: number) => `${Math.round(Number.isFinite(v) ? v : 0).toLocaleString('ru-RU')} ₸`
 const signed = (v: number) => `${Math.round(v) > 0 ? '+' : Math.round(v) < 0 ? '−' : ''}${Math.abs(Math.round(v)).toLocaleString('ru-RU')} ₸`
@@ -152,8 +200,33 @@ export default function ProfitabilityPage() {
   const { companies } = useCompanies()
   const MONTH_OPTIONS = useMemo(() => monthOptions(), [])
 
-  const [month, setMonth] = useState(shiftMonth(currentMonth(), -1))
+  const [kind, setKind] = useState<PeriodKind>('month')
+  /** Первый месяц выбранного месяца / квартала / полугодия / года */
+  const [anchor, setAnchor] = useState(shiftMonth(currentMonth(), -1))
+  const [customFrom, setCustomFrom] = useState(shiftMonth(currentMonth(), -1))
+  const [customTo, setCustomTo] = useState(shiftMonth(currentMonth(), -1))
+  const [compareMode, setCompareMode] = useState<CompareMode>('prev')
   const [pointId, setPointId] = useState('')
+
+  const [from, to] =
+    kind === 'custom' ? (customFrom <= customTo ? [customFrom, customTo] : [customTo, customFrom]) : [anchor, shiftMonth(anchor, KIND_SIZE[kind] - 1)]
+  const size = monthsCount(from, to)
+  const single = size === 1
+  // Год к прошлому году и так «год назад»; у периода длиннее года сдвиг на год наложился бы на него самого
+  const compare: CompareMode = size >= 12 ? 'prev' : compareMode
+  const [compareFrom, compareTo] = compare === 'yoy' ? [shiftMonth(from, -12), shiftMonth(to, -12)] : [shiftMonth(from, -size), shiftMonth(from, -1)]
+  const periodLabel = rangeLabel(from, to)
+  const prevLabel = rangeLabel(compareFrom, compareTo)
+
+  const changeKind = (next: PeriodKind) => {
+    // Остаёмся рядом с тем, что смотрели: ноябрь → 4 квартал → 2026 год
+    const ref = to > currentMonth() ? currentMonth() : to
+    if (next === 'custom') {
+      setCustomFrom(from)
+      setCustomTo(ref < from ? from : ref)
+    } else setAnchor(blockStart(ref, KIND_SIZE[next]))
+    setKind(next)
+  }
   const [includeExtra, setIncludeExtra] = useState(false)
   const [report, setReport] = useState<ProfitabilityReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -163,7 +236,7 @@ export default function ProfitabilityPage() {
     setLoading(true)
     setError(null)
     try {
-      const params = new URLSearchParams({ from: month, to: month, with_previous: '1' })
+      const params = new URLSearchParams({ from, to, compare_from: compareFrom, compare_to: compareTo })
       if (includeExtra) params.set('include_extra', '1')
       const res = await fetch(`/api/admin/profitability/summary?${params}`, { cache: 'no-store' })
       const body = await res.json().catch(() => null)
@@ -174,14 +247,16 @@ export default function ProfitabilityPage() {
     } finally {
       setLoading(false)
     }
-  }, [month, includeExtra])
+  }, [from, to, compareFrom, compareTo, includeExtra])
 
   useEffect(() => {
     void load()
   }, [load])
 
   const point = pointId ? report?.companies.find((c) => c.id === pointId) || null : null
-  const current = report ? (pointId ? point?.months[0] || null : report.months[0] || null) : null
+  // Итог периода: у одного месяца он равен самому месяцу
+  const current = report ? (pointId ? point?.total || null : report.months.length ? report.total : null) : null
+  const monthly = report ? (pointId ? point?.months || [] : report.months) : []
   const previous = report ? (pointId ? point?.previous || null : report.previous) : null
   const pointName = pointId ? companies.find((c) => c.id === pointId)?.name || point?.name || 'точка' : null
   const extraNames = report?.extra.names || []
@@ -195,19 +270,20 @@ export default function ProfitabilityPage() {
     try {
       const pages: PnlPdfPage[] = []
       const several = report.companies.length > 1
-      if (!pointId && report.months[0]) {
+      const labels = { cur: periodLabel, prev: prevLabel, pos: cashLabels.pos }
+      if (!pointId && report.months.length) {
         const scope = includeExtra && extraNames.length ? `с ${extraNames.join(', ')}` : undefined
-        pages.push(pnlPdfPage(several ? 'Все точки' : report.companies[0]?.name || 'Все точки', report.months[0], report.previous, cashLabels.pos, scope))
+        pages.push(pnlPdfPage(several ? 'Все точки' : report.companies[0]?.name || 'Все точки', report.total, report.previous, labels, scope))
       }
       for (const c of report.companies) {
         if (pointId ? c.id !== pointId : !several) continue
-        const cur = c.months[0]
-        if (!cur || (isEmptyMonth(cur) && (!c.previous || isEmptyMonth(c.previous)))) continue
-        pages.push(pnlPdfPage(c.name, cur, c.previous, cashLabels.pos, c.isExtra && !c.inTotals ? 'не входит в общий итог' : undefined))
+        const cur = c.total
+        if (!c.months.length || (isEmptyMonth(cur) && (!c.previous || isEmptyMonth(c.previous)))) continue
+        pages.push(pnlPdfPage(c.name, cur, c.previous, labels, c.isExtra && !c.inTotals ? 'не входит в общий итог' : undefined))
       }
-      if (!pages.length) throw new Error('За этот месяц нет данных')
+      if (!pages.length) throw new Error('За этот период нет данных')
       const tail = pointName ? `_${pointName.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40)}` : ''
-      await downloadReportPdf('pnl', { meta: { title: 'ОПиУ', period: monthLabel(month), generated: new Date().toLocaleString('ru-RU') }, pages }, `OPiU_${month}${tail}`)
+      await downloadReportPdf('pnl', { meta: { title: 'ОПиУ', period: periodLabel, generated: new Date().toLocaleString('ru-RU') }, pages }, `OPiU_${single ? from : `${from}_${to}`}${tail}`)
     } catch (e: any) {
       toast({ title: 'Не удалось сформировать PDF', description: e?.message, variant: 'destructive' })
     } finally {
@@ -225,13 +301,45 @@ export default function ProfitabilityPage() {
         backHref="/"
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect className="h-9 w-auto" value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Месяц">
-              {MONTH_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {monthLabel(m)}
+            <NativeSelect className="h-9 w-auto" value={kind} onChange={(e) => changeKind(e.target.value as PeriodKind)} aria-label="Вид периода">
+              {(Object.keys(KIND_LABEL) as PeriodKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
                 </option>
               ))}
             </NativeSelect>
+            {kind === 'custom' ? (
+              <>
+                <NativeSelect className="h-9 w-auto" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label="С месяца">
+                  {MONTH_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      с {monthLabel(m).toLowerCase()}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <NativeSelect className="h-9 w-auto" value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label="По месяц">
+                  {MONTH_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      по {monthLabel(m).toLowerCase()}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </>
+            ) : (
+              <NativeSelect className="h-9 w-auto" value={anchor} onChange={(e) => setAnchor(e.target.value)} aria-label="Период">
+                {blockOptions(kind).map((start) => (
+                  <option key={start} value={start}>
+                    {rangeLabel(start, shiftMonth(start, KIND_SIZE[kind] - 1))}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+            {size < 12 ? (
+              <NativeSelect className="h-9 w-auto" value={compareMode} onChange={(e) => setCompareMode(e.target.value as CompareMode)} aria-label="С чем сравнивать">
+                <option value="prev">к прошлому периоду</option>
+                <option value="yoy">к тому же периоду год назад</option>
+              </NativeSelect>
+            ) : null}
             <NativeSelect className="h-9 w-auto" value={pointId} onChange={(e) => setPointId(e.target.value)} aria-label="Точка">
               <option value="">Все точки</option>
               {companies.map((c) => (
@@ -262,15 +370,16 @@ export default function ProfitabilityPage() {
           {incomplete.length ? (
             <Card className="flex-row items-start gap-2 border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              Месяц внесён не полностью: {incomplete.map((m) => `${m.company} — ${m.days} дн. из обычных ${m.expectedDays}`).join(', ')}. Выручка и прибыль будут меньше, пока отчёты смен не внесут.
+              {single ? 'Месяц внесён' : 'Период внесён'} не полностью:{' '}
+              {incomplete.map((m) => `${m.company}${single ? '' : `, ${monthLabel(m.month).toLowerCase()}`} — ${m.days} дн. из обычных ${m.expectedDays}`).join('; ')}. Выручка и прибыль будут меньше, пока отчёты смен не внесут.
             </Card>
           ) : null}
 
           {current ? (
             <>
               <Section
-                title={`${monthLabel(month)}${pointName ? ` — ${pointName}` : ''}`}
-                subtitle={previous ? `Рядом — ${monthLabel(previous.month).toLowerCase()} и насколько изменилось. Нажмите на строку, чтобы увидеть статьи.` : 'Нажмите на строку, чтобы увидеть статьи.'}
+                title={`${periodLabel}${pointName ? ` — ${pointName}` : ''}`}
+                subtitle={previous ? `Рядом — ${prevLabel.toLowerCase()} и насколько изменилось. Нажмите на строку, чтобы увидеть статьи.` : 'Нажмите на строку, чтобы увидеть статьи.'}
                 icon={<Landmark className="h-4 w-4 text-blue-500" />}
                 action={
                   can('profitability.export_pdf') ? (
@@ -280,26 +389,32 @@ export default function ProfitabilityPage() {
                   ) : null
                 }
               >
-                <PnlTable current={current} previous={previous} labels={cashLabels} />
+                <PnlTable current={current} previous={previous} labels={cashLabels} curLabel={periodLabel} prevLabel={prevLabel} />
               </Section>
 
-              <Section title="Сверка с «Доходами» и «Расходами»" subtitle="Откуда взялись цифры отчёта — суммы тех страниц за этот же месяц" icon={<Scale className="h-4 w-4 text-sky-500" />}>
-                <Reconciliation current={current} pointName={pointName} extraNames={extraNames} includeExtra={includeExtra} />
+              {monthly.length > 1 ? (
+                <Section title="По месяцам" subtitle="Из каких месяцев сложился период" icon={<CalendarDays className="h-4 w-4 text-emerald-500" />}>
+                  <MonthsTable months={monthly} total={current} />
+                </Section>
+              ) : null}
+
+              <Section title="Сверка с «Доходами» и «Расходами»" subtitle="Откуда взялись цифры отчёта — суммы тех страниц за этот же период" icon={<Scale className="h-4 w-4 text-sky-500" />}>
+                <Reconciliation current={current} pointName={pointName} extraNames={extraNames} includeExtra={includeExtra} dates={datesLabel(from, to)} />
               </Section>
 
               {!pointId && report.companies.length > 1 ? (
                 <Section title="По точкам" subtitle="Нажмите на точку, чтобы открыть её отчёт" icon={<Store className="h-4 w-4 text-violet-500" />}>
-                  <PointsTable report={report} onSelect={setPointId} />
+                  <PointsTable report={report} prevLabel={prevLabel} onSelect={setPointId} />
                 </Section>
               ) : null}
             </>
           ) : (
             <Card className="p-6 text-sm text-muted-foreground">
-              {pointId ? `У точки ${pointName} за ${monthLabel(month).toLowerCase()} нет ни доходов, ни расходов.` : `За ${monthLabel(month).toLowerCase()} данных нет.`}
+              {pointId ? `У точки ${pointName} за ${periodLabel.toLowerCase()} нет ни доходов, ни расходов.` : `За ${periodLabel.toLowerCase()} данных нет.`}
             </Card>
           )}
 
-          <ReportsSection month={month} pointId={pointId} companies={companies} includeExtra={includeExtra} canExport={can('profitability.export_pdf')} posLabel={cashLabels.pos} />
+          <ReportsSection from={from} to={to} pointId={pointId} companies={companies} includeExtra={includeExtra} canExport={can('profitability.export_pdf')} posLabel={cashLabels.pos} />
         </div>
       ) : null}
     </div>
@@ -308,7 +423,7 @@ export default function ProfitabilityPage() {
 
 // ─── Отчёт ──────────────────────────────────────────────────────────────────
 
-function PnlTable({ current, previous, labels }: { current: PnlMonth; previous: PnlMonth | null; labels: ReturnType<typeof useCashlessLabels> }) {
+function PnlTable({ current, previous, labels, curLabel, prevLabel }: { current: PnlMonth; previous: PnlMonth | null; labels: ReturnType<typeof useCashlessLabels>; curLabel: string; prevLabel: string }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const toggle = (key: string) =>
     setOpen((prev) => {
@@ -380,11 +495,11 @@ function PnlTable({ current, previous, labels }: { current: PnlMonth; previous: 
         <thead className="bg-surface-muted">
           <tr>
             <th className={th}>Статья</th>
-            <th className={thr}>{monthLabel(current.month)}</th>
+            <th className={thr}>{curLabel}</th>
             <th className={thr}>% выручки</th>
             {previous ? (
               <>
-                <th className={thr}>{monthLabel(previous.month)}</th>
+                <th className={thr}>{prevLabel}</th>
                 <th className={thr}>Изменение</th>
               </>
             ) : null}
@@ -437,7 +552,7 @@ function PnlTable({ current, previous, labels }: { current: PnlMonth; previous: 
 
 // ─── Сверка ─────────────────────────────────────────────────────────────────
 
-function Reconciliation({ current, pointName, extraNames, includeExtra }: { current: PnlMonth; pointName: string | null; extraNames: string[]; includeExtra: boolean }) {
+function Reconciliation({ current, pointName, extraNames, includeExtra, dates }: { current: PnlMonth; pointName: string | null; extraNames: string[]; includeExtra: boolean; dates: string }) {
   const pnlExpenses = current.revenue - current.netProfit
   const filter = pointName
     ? `фильтр точки — ${pointName}`
@@ -483,7 +598,7 @@ function Reconciliation({ current, pointName, extraNames, includeExtra }: { curr
         {row(<span className="font-semibold">= Расходы в отчёте (с налогом)</span>, money(pnlExpenses), 'font-semibold')}
       </div>
       <p className="text-xs text-muted-foreground lg:col-span-2">
-        На тех страницах выберите период с 1-го по последнее число месяца и тот же фильтр: {filter}. Выручка {money(current.revenue)} − расходы {money(pnlExpenses)} = чистая прибыль{' '}
+        На тех страницах выберите период {dates} и тот же фильтр: {filter}. Выручка {money(current.revenue)} − расходы {money(pnlExpenses)} = чистая прибыль{' '}
         <span className={`font-medium ${tone(current.netProfit)}`}>{money(current.netProfit)}</span>.
       </p>
     </div>
@@ -492,7 +607,41 @@ function Reconciliation({ current, pointName, extraNames, includeExtra }: { curr
 
 // ─── По точкам ──────────────────────────────────────────────────────────────
 
-function PointsTable({ report, onSelect }: { report: ProfitabilityReport; onSelect: (id: string) => void }) {
+function MonthsTable({ months, total }: { months: PnlMonth[]; total: PnlMonth }) {
+  const expenses = (p: PnlMonth) => p.revenue - p.netProfit
+  const row = (key: string, name: string, p: PnlMonth, isTotal = false) => (
+    <tr key={key} className={isTotal ? 'bg-surface-muted/60 font-semibold' : 'border-b border-border'}>
+      <td className={`${td} font-medium`}>{name}</td>
+      <td className={tdr}>{money(p.revenue)}</td>
+      <td className={`${tdr} text-muted-foreground`}>{money(expenses(p))}</td>
+      <td className={tdr}>{money(p.ebitda)}</td>
+      <td className={`${tdr} font-semibold ${tone(p.netProfit)}`}>{money(p.netProfit)}</td>
+      <td className={`${tdr} ${tone(p.netMargin)}`}>{p.revenue > 0 ? `${p.netMargin.toFixed(1)}%` : '—'}</td>
+    </tr>
+  )
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <table className="w-full min-w-[640px]">
+        <thead className="bg-surface-muted">
+          <tr>
+            <th className={th}>Месяц</th>
+            <th className={thr}>Выручка</th>
+            <th className={thr}>Расходы</th>
+            <th className={thr}>EBITDA</th>
+            <th className={thr}>Чистая прибыль</th>
+            <th className={thr}>Маржа</th>
+          </tr>
+        </thead>
+        <tbody>
+          {months.map((m) => row(m.month, monthLabel(m.month), m))}
+          {row('total', 'Итого', total, true)}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function PointsTable({ report, prevLabel, onSelect }: { report: ProfitabilityReport; prevLabel: string; onSelect: (id: string) => void }) {
   const hasPrev = Boolean(report.previous)
   const expenses = (p: PnlMonth) => p.revenue - p.netProfit
   const row = (key: string, name: ReactNode, cur: PnlMonth | null, prev: PnlMonth | null, opts: { muted?: boolean; total?: boolean; onClick?: () => void }) => {
@@ -527,7 +676,7 @@ function PointsTable({ report, onSelect }: { report: ProfitabilityReport; onSele
             <th className={thr}>Маржа</th>
             {hasPrev ? (
               <>
-                <th className={thr}>Прибыль, {monthLabel(report.previous!.month).toLowerCase()}</th>
+                <th className={thr}>Прибыль, {prevLabel.toLowerCase()}</th>
                 <th className={thr}>Изменение</th>
               </>
             ) : null}
@@ -542,12 +691,12 @@ function PointsTable({ report, onSelect }: { report: ProfitabilityReport; onSele
                 {c.name}
                 {c.isExtra ? <span className="text-xs font-normal text-muted-foreground">({c.inTotals ? 'в итогах' : 'не в итогах'})</span> : null}
               </span>,
-              c.months[0] || null,
+              c.total,
               c.previous,
               { muted: !c.inTotals, onClick: () => onSelect(c.id) },
             ),
           )}
-          {row('total', 'Итого', report.months[0] || null, report.previous, { total: true })}
+          {row('total', 'Итого', report.total, report.previous, { total: true })}
         </tbody>
       </table>
     </div>
@@ -570,7 +719,8 @@ type PnlPdfPage = {
 const isEmptyMonth = (p: PnlMonth) => Math.round(p.revenue) === 0 && Math.round(p.netProfit) === 0 && Math.round(p.capex + p.profitDistribution) === 0
 
 /** Страница PDF: все строки ОПиУ раскрыты до статей, рядом прошлый месяц — как таблица на экране */
-function pnlPdfPage(title: string, current: PnlMonth, previous: PnlMonth | null, posLabel: string, subtitle?: string): PnlPdfPage {
+function pnlPdfPage(title: string, current: PnlMonth, previous: PnlMonth | null, labels: { cur: string; prev: string; pos: string }, subtitle?: string): PnlPdfPage {
+  const posLabel = labels.pos
   const share = (v: number) => (current.revenue > 0 ? `${((v / current.revenue) * 100).toFixed(1)}%` : '—')
   const pair = (value: number, prevValue: number | null, expense: boolean, sign = expense) => ({
     cur: money(sign ? -value : value),
@@ -616,8 +766,8 @@ function pnlPdfPage(title: string, current: PnlMonth, previous: PnlMonth | null,
   return {
     title,
     subtitle,
-    curLabel: monthLabel(current.month),
-    prevLabel: previous ? monthLabel(previous.month) : undefined,
+    curLabel: labels.cur,
+    prevLabel: previous ? labels.prev : undefined,
     kpis: [
       kpi('Выручка', (p) => p.revenue, false),
       kpi('Расходы', (p) => p.revenue - p.netProfit, true),
@@ -630,21 +780,23 @@ function pnlPdfPage(title: string, current: PnlMonth, previous: PnlMonth | null,
       },
     ],
     rows,
-    note: previous ? undefined : 'За прошлый месяц данных нет — сравнивать не с чем.',
+    note: previous ? undefined : 'За период сравнения данных нет — сравнивать не с чем.',
   }
 }
 
 // ─── PDF-отчёты ─────────────────────────────────────────────────────────────
 
 function ReportsSection({
-  month,
+  from: pageFrom,
+  to: pageTo,
   pointId,
   companies,
   includeExtra,
   canExport,
   posLabel,
 }: {
-  month: string
+  from: string
+  to: string
   pointId: string
   companies: Array<{ id: string; name: string }>
   includeExtra: boolean
@@ -652,8 +804,8 @@ function ReportsSection({
   posLabel: string
 }) {
   const MONTH_OPTIONS = useMemo(() => monthOptions(), [])
-  const [from, setFrom] = useState(month)
-  const [to, setTo] = useState(month)
+  const [from, setFrom] = useState(pageFrom)
+  const [to, setTo] = useState(pageTo)
   const [branchCompany, setBranchCompany] = useState(pointId)
   const [includeCapex, setIncludeCapex] = useState(true)
   const [payrollStaff, setPayrollStaff] = useState('')
@@ -663,9 +815,9 @@ function ReportsSection({
   const [busy, setBusy] = useState<string | null>(null)
 
   useEffect(() => {
-    setFrom(month)
-    setTo(month)
-  }, [month])
+    setFrom(pageFrom)
+    setTo(pageTo)
+  }, [pageFrom, pageTo])
   useEffect(() => {
     if (pointId) setBranchCompany(pointId)
   }, [pointId])
@@ -684,7 +836,7 @@ function ReportsSection({
 
   if (!canExport) return null
 
-  const period = from === to ? monthLabel(from) : `${monthLabel(from)} — ${monthLabel(to)}`
+  const period = from <= to ? rangeLabel(from, to) : `${monthLabel(from)} — ${monthLabel(to)}`
   const badPeriod = from > to
 
   const branchParams = () => {
@@ -815,7 +967,7 @@ function ReportsSection({
   const spinner = (key: string) => (busy === key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />)
 
   return (
-    <Section title="PDF-отчёты" subtitle="Те же цифры, что на экране. Период можно взять шире одного месяца." icon={<Download className="h-4 w-4 text-amber-500" />}>
+    <Section title="PDF-отчёты" subtitle="Те же цифры, что на экране. Период подставлен из отчёта выше — здесь его можно поменять." icon={<Download className="h-4 w-4 text-amber-500" />}>
       <div className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">

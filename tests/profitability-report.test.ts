@@ -107,3 +107,22 @@ test('строки PDF точки: выручка − налог − строк�
   assert.ok(!out.lines.some((l) => l.category === 'Налог 3%' || l.category === 'Доля партнёра'))
   assert.equal(out.capexTotal, 70_000)
 })
+
+test('период к периоду: квартал сравнивается с суммой месяцев прошлого квартала', () => {
+  const r = buildProfitabilityReport({
+    ...base,
+    months: ['2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09'],
+    visibleFrom: '2026-07',
+    compare: { from: '2026-04', to: '2026-06' },
+    incomes: [inc('2026-04-10', 'arena', 100), inc('2026-06-10', 'shop', 50), inc('2026-07-05', 'arena', 300), inc('2026-09-05', 'arena', 200)],
+    expenses: [exp('2026-05-03', 'arena', 'Аренда', 40), exp('2026-08-03', 'arena', 'Аренда', 120)],
+  })
+  assert.deepEqual(r.months.map((m) => m.month), ['2026-07', '2026-08', '2026-09'])
+  assert.equal(r.total.revenue, 500)
+  assert.equal(r.total.netProfit, 380)
+  assert.equal(r.previous?.revenue, 150)
+  assert.equal(r.previous?.netProfit, 110)
+  const arena = r.companies.find((c) => c.id === 'arena')!
+  assert.equal(arena.previous?.revenue, 100)
+  assert.equal(arena.total.revenue, 500)
+})

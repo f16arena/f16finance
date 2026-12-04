@@ -208,6 +208,8 @@ export function buildProfitabilityReport(input: {
   months: string[]
   /** Месяцы до этого считаются, но в итог не входят (нужны для сравнения) */
   visibleFrom?: string | null
+  /** Период сравнения (квартал к кварталу, год к году): `previous` — сумма его месяцев, а не один месяц */
+  compare?: { from: string; to: string } | null
   includeExtra: boolean
 }): ProfitabilityReport {
   const { months, categoryGroups } = input
@@ -261,7 +263,12 @@ export function buildProfitabilityReport(input: {
 
   const visibleFrom = input.visibleFrom || null
   const isVisible = (m: PnlMonth) => !visibleFrom || m.month >= visibleFrom
+  const compare = input.compare || null
   const lastBefore = (list: PnlMonth[]) => {
+    if (compare) {
+      const range = list.filter((m) => m.month >= compare.from && m.month <= compare.to)
+      return range.length ? sumMonths('previous', range) : null
+    }
     const before = visibleFrom ? list.filter((m) => m.month < visibleFrom) : []
     return before.length ? before[before.length - 1] : null
   }
