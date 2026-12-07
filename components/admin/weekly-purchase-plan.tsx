@@ -13,11 +13,13 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Loader2,
+  Pencil,
   Plus,
   ShoppingCart,
   Trash2,
 } from 'lucide-react'
 
+import { AppModal } from '@/components/ui/app-modal'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -216,6 +218,16 @@ export function WeeklyPurchasePlan({ reportEndDate }: { reportEndDate?: string }
   const [supplier, setSupplier] = useState('')
   const [amount, setAmount] = useState('')
 
+  // Правка позиции в окне (день, точка, категория, поставщик, название, сумма)
+  const [editing, setEditing] = useState<PlanItem | null>(null)
+  const [editDay, setEditDay] = useState(1)
+  const [editCompanyId, setEditCompanyId] = useState('')
+  const [editCategory, setEditCategory] = useState('')
+  const [editSupplier, setEditSupplier] = useState('')
+  const [editTitle, setEditTitle] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
+
   const isPlanWeek = !!reportEndDate && weekStart === nextWeekMondayISO(reportEndDate)
 
   useEffect(() => {
@@ -335,6 +347,49 @@ export function WeeklyPurchasePlan({ reportEndDate }: { reportEndDate?: string }
     } catch (e: any) {
       setItems((prev) => prev.map((p) => (p.id === it.id ? { ...p, status: it.status } : p)))
       notifyError(e?.message || 'Не удалось сохранить отметку')
+    }
+  }
+
+  const openEdit = (it: PlanItem) => {
+    setEditing(it)
+    setEditDay(Number(it.day_of_week) || 1)
+    setEditCompanyId(it.company_id ? String(it.company_id) : '')
+    setEditCategory(it.category || '')
+    setEditSupplier(it.supplier || '')
+    setEditTitle(it.title || '')
+    setEditAmount(it.amount != null ? String(it.amount) : '')
+  }
+
+  const saveEdit = async () => {
+    if (!editing || editSaving) return
+    if (!editTitle.trim()) {
+      notifyError('Укажите, что закупаем')
+      return
+    }
+    setEditSaving(true)
+    try {
+      const res = await fetch('/api/admin/purchase-plan', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editing.id,
+          day_of_week: editDay,
+          company_id: editCompanyId || null,
+          category: editCategory.trim() || null,
+          title: editTitle.trim(),
+          supplier: editSupplier.trim() || null,
+          amount: editAmount ? Number(editAmount) : null,
+        }),
+      })
+      const j = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(j?.error || 'Не удалось сохранить')
+      setEditing(null)
+      toast({ title: 'Позиция изменена' })
+      await loadItems(weekStart)
+    } catch (e: any) {
+      notifyError(e?.message || 'Не удалось сохранить изменения')
+    } finally {
+      setEditSaving(false)
     }
   }
 
@@ -568,6 +623,14 @@ export function WeeklyPurchasePlan({ reportEndDate }: { reportEndDate?: string }
                     ) : null}
                     <button
                       type="button"
+                      onClick={() => openEdit(it)}
+                      className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-blue-500/10 hover:text-blue-500"
+                      title="Изменить"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => removeItem(it)}
                       className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-400"
                       title="Удалить"
@@ -586,6 +649,94 @@ export function WeeklyPurchasePlan({ reportEndDate }: { reportEndDate?: string }
           </div>
         </div>
       )}
+
+      <AppModal
+        open={!!editing}
+        onClose={() => { if (!editSaving) setEditing(null) }}
+        title="Изменить позицию плана"
+        description={planWeekLabel(weekStart)}
+        maxWidth="max-w-xl"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEditing(null)} disabled={editSaving}>
+              Отмена
+            </Button>
+            <Button onClick={saveEdit} disabled={editSaving} className="bg-blue-600 text-white hover:bg-blue-500">
+              {editSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Сохранить
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="День">
+              <Select value={String(editDay)} onValueChange={(v) => setEditDay(Number(v))}>
+                <SelectTrigger className={cn(fieldInput, 'px-3')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DAYS.map((d) => (
+                    <SelectItem key={d.value} value={String(d.value)}>
+                      {d.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Точка">
+              <Select value={editCompanyId} onValueChange={setEditCompanyId}>
+                <SelectTrigger className={cn(fieldInput, 'px-3')}>
+                  <SelectValue placeholder="Точка" />
+                </SelectTrigger>
+                <SelectContent>
+                  {companies.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Категория">
+              <ComboBox
+                value={editCategory}
+                onChange={setEditCategory}
+                options={categories}
+                placeholder="Категория"
+                searchPlaceholder="Поиск категории…"
+              />
+            </Field>
+            <Field label="Поставщик">
+              <ComboBox
+                value={editSupplier}
+                onChange={setEditSupplier}
+                options={suppliers}
+                placeholder="Поставщик"
+                searchPlaceholder="Поиск поставщика…"
+              />
+            </Field>
+          </div>
+          <Field label="Что закупаем *">
+            <textarea
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              rows={3}
+              className={cn(fieldInput, 'h-auto resize-y px-3 py-2')}
+            />
+          </Field>
+          <Field label="Сумма, ₸">
+            <Input
+              type="number"
+              value={editAmount}
+              onChange={(e) => setEditAmount(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') saveEdit() }}
+              placeholder="0"
+              className={fieldInput}
+            />
+          </Field>
+        </div>
+      </AppModal>
     </Card>
   )
 }

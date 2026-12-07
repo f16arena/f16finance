@@ -166,6 +166,7 @@ export async function PATCH(req: Request) {
 
     const body = (await req.json().catch(() => null)) as {
       id?: string | null
+      company_id?: string | null
       day_of_week?: number | null
       category?: string | null
       title?: string | null
@@ -203,6 +204,27 @@ export async function PATCH(req: Request) {
 
     const orgId = access.activeOrganization?.id || null
     if (!access.isSuperAdmin && !orgId) return json({ error: 'forbidden' }, 403)
+
+    // Перенос позиции на другую точку — только в пределах своих точек (как в POST).
+    if (body?.company_id !== undefined) {
+      const nextCompanyId = String(body?.company_id || '').trim() || null
+      if (!nextCompanyId) {
+        if (!access.isSuperAdmin) return json({ error: 'company_id обязателен' }, 400)
+      } else if (!access.isSuperAdmin || orgId) {
+        try {
+          await resolveCompanyScope({
+            activeOrganizationId: orgId,
+            isSuperAdmin: access.isSuperAdmin,
+            companyRestriction: access.companyRestriction,
+            requestedCompanyId: nextCompanyId,
+          })
+        } catch {
+          return json({ error: 'forbidden' }, 403)
+        }
+      }
+      patch.company_id = nextCompanyId
+    }
+
     const supabase = getSupabase(access)
     let upd: any = supabase.from('purchase_plan_items').update(patch).eq('id', id)
     if (!access.isSuperAdmin) upd = upd.eq('organization_id', orgId)
