@@ -142,9 +142,9 @@ export async function GET(request: Request) {
     }
 
     // ── Расход: по категориям, по дням, построчно, раздельно нал/безнал ──
-    const expenseByCompanyCat = new Map<string, Map<string, number>>()
+    const expenseByCompanyCat = new Map<string, Map<string, { amount: number; cash: number; kaspi: number }>>()
     const expenseByCompanyDay = new Map<string, Map<string, number>>()
-    const expenseRowsByCompany = new Map<string, Array<{ date: string; category: string; payee: string; amount: number }>>()
+    const expenseRowsByCompany = new Map<string, Array<{ date: string; category: string; payee: string; amount: number; cash: number; kaspi: number }>>()
     const expenseCashByCompany = new Map<string, number>()
     const expenseKaspiByCompany = new Map<string, number>()
     for (const r of expenses) {
@@ -158,8 +158,12 @@ export async function GET(request: Request) {
       expenseCashByCompany.set(cid, (expenseCashByCompany.get(cid) || 0) + cashE)
       expenseKaspiByCompany.set(cid, (expenseKaspiByCompany.get(cid) || 0) + kaspiE)
 
-      const cm = expenseByCompanyCat.get(cid) || new Map<string, number>()
-      cm.set(cat, (cm.get(cat) || 0) + amount)
+      const cm = expenseByCompanyCat.get(cid) || new Map<string, { amount: number; cash: number; kaspi: number }>()
+      const catAgg = cm.get(cat) || { amount: 0, cash: 0, kaspi: 0 }
+      catAgg.amount += amount
+      catAgg.cash += cashE
+      catAgg.kaspi += kaspiE
+      cm.set(cat, catAgg)
       expenseByCompanyCat.set(cid, cm)
 
       const dm = expenseByCompanyDay.get(cid) || new Map<string, number>()
@@ -167,24 +171,25 @@ export async function GET(request: Request) {
       expenseByCompanyDay.set(cid, dm)
 
       const list = expenseRowsByCompany.get(cid) || []
-      list.push({ date: r.date, category: cat, payee, amount })
+      list.push({ date: r.date, category: cat, payee, amount, cash: cashE, kaspi: kaspiE })
       expenseRowsByCompany.set(cid, list)
     }
 
     const grandIncome = emptyIncome()
-    const grandExpenseByCat = new Map<string, number>()
+    const grandExpenseByCat = new Map<string, { amount: number; cash: number; kaspi: number }>()
     let grandExpCash = 0
     let grandExpKaspi = 0
 
     const companyBlocks = (companies || []).map((c: any) => {
       const cid = String(c.id)
       const inc = incomeByCompany.get(cid) || emptyIncome()
-      const catMap = expenseByCompanyCat.get(cid) || new Map<string, number>()
+      const catMap = expenseByCompanyCat.get(cid) || new Map<string, { amount: number; cash: number; kaspi: number }>()
       const incDay = incomeByCompanyDay.get(cid) || new Map<string, number>()
       const expDay = expenseByCompanyDay.get(cid) || new Map<string, number>()
 
+      // cash / kaspi — из чего оплачена категория: наличными и безналом
       const expenseCats = Array.from(catMap.entries())
-        .map(([category, amount]) => ({ category, amount }))
+        .map(([category, v]) => ({ category, amount: v.amount, cash: v.cash, kaspi: v.kaspi }))
         .sort((a, b) => b.amount - a.amount)
       const expenseTotal = expenseCats.reduce((s, e) => s + e.amount, 0)
       const expCash = expenseCashByCompany.get(cid) || 0
@@ -212,7 +217,13 @@ export async function GET(request: Request) {
       grandIncome.total += inc.total
       grandExpCash += expCash
       grandExpKaspi += expKaspi
-      for (const e of expenseCats) grandExpenseByCat.set(e.category, (grandExpenseByCat.get(e.category) || 0) + e.amount)
+      for (const e of expenseCats) {
+        const g = grandExpenseByCat.get(e.category) || { amount: 0, cash: 0, kaspi: 0 }
+        g.amount += e.amount
+        g.cash += e.cash
+        g.kaspi += e.kaspi
+        grandExpenseByCat.set(e.category, g)
+      }
 
       return {
         id: c.id,
@@ -232,7 +243,7 @@ export async function GET(request: Request) {
     })
 
     const grandExpenseCats = Array.from(grandExpenseByCat.entries())
-      .map(([category, amount]) => ({ category, amount }))
+      .map(([category, v]) => ({ category, amount: v.amount, cash: v.cash, kaspi: v.kaspi }))
       .sort((a, b) => b.amount - a.amount)
     const grandExpenseTotal = grandExpenseCats.reduce((s, e) => s + e.amount, 0)
     const grandIncomeCashless = grandIncome.kaspi + grandIncome.online + grandIncome.card

@@ -2,7 +2,7 @@ import 'server-only'
 
 type IncomeAgg = { cash: number; kaspi: number; online: number; card: number; total: number }
 type DailyRow = { date: string; income: number; expense: number; net: number }
-type ExpenseCat = { category: string; amount: number }
+type ExpenseCat = { category: string; amount: number; cash?: number; kaspi?: number }
 type CompanyBlock = {
   id: string
   name: string
@@ -58,6 +58,10 @@ export function buildWeeklyContract(data: WeeklyActData, generated: string) {
     net: r2(t?.net || 0),
     cashLeft: r2(t?.remain_cash || 0),
     cashlessLeft: r2(t?.remain_kaspi || 0),
+    incomeCash: r2(t?.income.cash || 0),
+    incomeCashless: r2((t?.income.kaspi || 0) + (t?.income.online || 0) + (t?.income.card || 0)),
+    expenseCash: r2(t?.expense_cash || 0),
+    expenseCashless: r2(t?.expense_kaspi || 0),
   }
   const points = (data.companies || []).map((c) => ({
     name: c.name,
@@ -66,6 +70,8 @@ export function buildWeeklyContract(data: WeeklyActData, generated: string) {
     net: r2(c.net),
     incomeCash: r2(c.income.cash),
     incomeCashless: r2(c.income.kaspi + c.income.online + c.income.card),
+    expenseCash: r2(c.expense_cash),
+    expenseCashless: r2(c.expense_kaspi),
     leftCash: r2(c.remain_cash),
     leftCashless: r2(c.remain_kaspi),
     days: (c.daily || []).map((d) => {
@@ -78,7 +84,12 @@ export function buildWeeklyContract(data: WeeklyActData, generated: string) {
         net: hasOps ? r2(d.net) : null,
       }
     }),
-    categories: (c.expenses || []).map((e) => ({ name: e.category, amount: r2(e.amount) })),
+    categories: (c.expenses || []).map((e) => ({
+      name: e.category,
+      amount: r2(e.amount),
+      cash: r2(e.cash || 0),
+      cashless: r2(e.kaspi || 0),
+    })),
   }))
   return { period, generated, total, points }
 }

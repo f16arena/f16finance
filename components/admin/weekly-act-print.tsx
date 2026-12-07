@@ -7,7 +7,7 @@ import { Download, Loader2, Printer, X } from 'lucide-react'
 import { nextWeekMondayISO } from '@/components/admin/weekly-purchase-plan'
 
 type IncomeAgg = { cash: number; kaspi: number; online: number; card: number; total: number }
-type ExpenseCat = { category: string; amount: number }
+type ExpenseCat = { category: string; amount: number; cash?: number; kaspi?: number }
 type DailyRow = { date: string; income: number; expense: number; net: number }
 type ExpenseRow = { date: string; category: string; payee: string; amount: number }
 type CompanyBlock = {
@@ -294,9 +294,13 @@ function CompanyAct({ block }: { block: CompanyBlock }) {
             <span>Доход нал: {fmt(block.income.cash)} ₸</span>
             <span>Доход безнал: {fmt(block.income.kaspi + block.income.online + block.income.card)} ₸</span>
           </div>
+          <div className="flex justify-between text-[10px] text-slate-600">
+            <span>Расход нал: {fmt(block.expense_cash)} ₸</span>
+            <span>Расход безнал: {fmt(block.expense_kaspi)} ₸</span>
+          </div>
           {/* Осталось по типам оплаты */}
           <div className="mt-1 border-t border-black pt-1">
-            <div className="text-[11px] font-semibold uppercase">Осталось</div>
+            <div className="text-[11px] font-semibold uppercase">Осталось (доход − расход)</div>
             <div className="flex justify-between text-[11px]">
               <span>
                 Нал: <b className="font-mono">{block.remain_cash < 0 ? '−' : ''}{fmt(Math.abs(block.remain_cash))} ₸</b>
@@ -315,15 +319,27 @@ function CompanyAct({ block }: { block: CompanyBlock }) {
             <div className="text-[10px] text-slate-500">Расходов нет</div>
           ) : (
             <table className="w-full text-[10px]">
+              <thead>
+                <tr className="border-b border-slate-400 text-left">
+                  <th className="py-0 font-medium">Куда ушло</th>
+                  <th className="py-0 text-right font-medium">Нал</th>
+                  <th className="py-0 text-right font-medium">Безнал</th>
+                  <th className="py-0 text-right font-medium">Всего</th>
+                </tr>
+              </thead>
               <tbody>
                 {block.expenses.map((e, i) => (
                   <tr key={i} className="border-b border-slate-200">
                     <td className="py-0">{e.category}</td>
+                    <td className="py-0 text-right font-mono tabular-nums">{e.cash ? fmt(e.cash) : '—'}</td>
+                    <td className="py-0 text-right font-mono tabular-nums">{e.kaspi ? fmt(e.kaspi) : '—'}</td>
                     <td className="py-0 text-right font-mono tabular-nums">{fmt(e.amount)}</td>
                   </tr>
                 ))}
                 <tr className="border-t-2 border-black font-bold">
                   <td className="py-0">Всего расход</td>
+                  <td className="py-0 text-right font-mono tabular-nums">{fmt(block.expense_cash)}</td>
+                  <td className="py-0 text-right font-mono tabular-nums">{fmt(block.expense_kaspi)}</td>
                   <td className="py-0 text-right font-mono tabular-nums">{fmt(block.expense_total)}</td>
                 </tr>
               </tbody>
