@@ -12,7 +12,7 @@ import { DatePicker } from '@/components/ui/date-picker'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Button } from '@/components/ui/button'
 import { formatMoney } from '@/lib/core/format'
-import { StoreChip, StoreEmpty, StoreStat, StoreStatGrid, plural, storeCard } from '@/components/store/store-ui'
+import { StoreChip, StoreEmpty, StoreStat, StoreStatGrid, plural, storeCard, storeTab, storeTabList } from '@/components/store/store-ui'
 import {
   Activity, RefreshCw, Loader2, TrendingUp, Receipt,
   Clock, Trophy, Pause, Play, Users, Tags, Coins, Package, Search, AlertTriangle,
@@ -244,9 +244,9 @@ export default function SalesMonitorPage() {
           </>
         }
         toolbar={
-          <div className="inline-flex flex-wrap gap-1 rounded-2xl border border-border bg-slate-50 dark:bg-slate-950/50 p-1">
+          <div className={storeTabList}>
             {TABS.map(({ key, label }) => (
-              <button key={key} onClick={() => setTab(key)} className={`rounded-xl px-3 py-2 text-sm font-medium transition-all sm:px-4 ${tab === key ? 'bg-white dark:bg-white/10 text-foreground shadow-sm ring-1 ring-slate-200 dark:ring-white/10' : 'text-muted-foreground hover:text-slate-900 dark:hover:text-white'}`}>
+              <button key={key} onClick={() => setTab(key)} className={storeTab(tab === key)}>
                 {label}
               </button>
             ))}

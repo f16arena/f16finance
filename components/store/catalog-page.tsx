@@ -13,14 +13,7 @@ import { confirmDialog } from '@/components/ui/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { AppModal } from '@/components/ui/app-modal'
 import { downloadXlsx, readSheetRows } from '@/lib/client/excel'
 import { todayISO } from '@/lib/core/date'
 import { Input } from '@/components/ui/input'
@@ -1390,15 +1383,14 @@ export function CatalogPageContent({ embedded = false }: { embedded?: boolean } 
       {tab === 'catalog' && (
         <div className="space-y-4">
           {/* Add form — модальное окно */}
-          <Dialog open={showAdd} onOpenChange={(open) => { if (!open) void guardAddClose(() => { setShowAdd(false); setAddForm(EMPTY_FORM) }) }}>
-            <DialogContent
-              className="max-h-[88vh] overflow-y-auto sm:max-w-2xl"
-              onOpenAutoFocus={(e) => { e.preventDefault(); addNameRef.current?.focus() }}
-            >
-              <DialogHeader>
-                <DialogTitle>Добавить товар</DialogTitle>
-                <DialogDescription>Новая карточка товара в каталоге. Остаток добавляется через приёмку/оприходование.</DialogDescription>
-              </DialogHeader>
+          <AppModal
+            open={showAdd}
+            onClose={() => void guardAddClose(() => { setShowAdd(false); setAddForm(EMPTY_FORM) })}
+            title="Добавить товар"
+            description="Новая карточка товара в каталоге. Остаток добавляется через приёмку или оприходование."
+            icon={<Plus className="h-4 w-4" />}
+            maxWidth="max-w-2xl"
+          >
               <ItemForm
                 form={addForm}
                 onChange={setAddForm}
@@ -1409,19 +1401,17 @@ export function CatalogPageContent({ embedded = false }: { embedded?: boolean } 
                 existingItems={barcodeIndex}
                 nameInputRef={addNameRef}
               />
-            </DialogContent>
-          </Dialog>
+          </AppModal>
 
           {/* Редактирование товара — модалка, как у добавления */}
-          <Dialog open={!!editingId} onOpenChange={(open) => { if (!open) void guardEditClose(() => setEditingId(null)) }}>
-            <DialogContent
-              className="max-h-[88vh] overflow-y-auto sm:max-w-2xl"
-              onOpenAutoFocus={(e) => e.preventDefault()}
-            >
-              <DialogHeader>
-                <DialogTitle>Редактировать товар</DialogTitle>
-                <DialogDescription>{editForm.name || 'Карточка товара'}</DialogDescription>
-              </DialogHeader>
+          <AppModal
+            open={!!editingId}
+            onClose={() => void guardEditClose(() => setEditingId(null))}
+            title="Редактировать товар"
+            description={editForm.name || 'Карточка товара'}
+            icon={<Pencil className="h-4 w-4" />}
+            maxWidth="max-w-2xl"
+          >
               <ItemForm
                 form={editForm}
                 onChange={setEditForm}
@@ -1433,8 +1423,7 @@ export function CatalogPageContent({ embedded = false }: { embedded?: boolean } 
                 excludeId={editingId ?? undefined}
                 autoFocusName
               />
-            </DialogContent>
-          </Dialog>
+          </AppModal>
 
           {/* Filters */}
           <Card className="border-border/70 p-3">
@@ -2110,53 +2099,55 @@ export function CatalogPageContent({ embedded = false }: { embedded?: boolean } 
         </div>
       )}
 
-      <Dialog open={bulkDialog !== null} onOpenChange={(open) => { if (!open) { setBulkDialog(null); setBulkPhrase('') } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {bulkDialog === 'deactivate' ? 'Скрыть все позиции в каталоге'
-                : bulkDialog === 'deleteAll' ? 'Удалить весь каталог'
-                : bulkDialog === 'resetBalances' ? 'Обнулить остатки каталога/склада/витрины'
-                : 'Удалить товары без остатков'}
-            </DialogTitle>
-            <DialogDescription>
-              {bulkDialog === 'deactivate'
-                ? 'Все товары станут неактивными (не исчезнут из базы). Для POS и отчётов они не будут предлагаться.'
-                : bulkDialog === 'deleteAll'
-                ? 'Будут удалены ВСЕ товары организации включая остатки на складе и витринах. Это действие необратимо.'
-                : bulkDialog === 'resetBalances'
-                ? 'Обнулит остатки на всех catalog/warehouse/point_display/backroom локациях организации. Сами товары, история движений и приёмок останутся. Нужен чтобы перезалить Excel с нуля после ошибочного импорта в не ту точку.'
-                : 'Будут удалены только позиции с нулевым остатком на всех локациях. Если у товара есть приёмки, продажи или другая история, удаление может не пройти — такие строки будут пропущены.'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label className="text-xs text-muted-foreground">
-              Введите фразу: <span className="font-mono text-foreground">
-                {bulkDialog === 'deactivate' ? 'ОТКЛЮЧИТЬ ВСЕ'
-                  : bulkDialog === 'deleteAll' ? 'УДАЛИТЬ ВСЁ'
-                  : bulkDialog === 'resetBalances' ? 'ОБНУЛИТЬ ОСТАТКИ'
-                  : 'УДАЛИТЬ ПУСТЫЕ'}
-              </span>
-            </Label>
-            <Input value={bulkPhrase} onChange={(e) => setBulkPhrase(e.target.value)} placeholder="Точно как указано выше" autoComplete="off" />
-          </div>
-          <DialogFooter>
+      <AppModal
+        open={bulkDialog !== null}
+        onClose={() => { setBulkDialog(null); setBulkPhrase('') }}
+        tone="danger"
+        icon={<AlertTriangle className="h-4 w-4" />}
+        title={bulkDialog === 'deactivate' ? 'Скрыть все позиции в каталоге'
+          : bulkDialog === 'deleteAll' ? 'Удалить весь каталог'
+          : bulkDialog === 'resetBalances' ? 'Обнулить остатки склада и витрины'
+          : 'Удалить товары без остатков'}
+        description={bulkDialog === 'deactivate'
+          ? 'Все товары станут неактивными (из базы не исчезнут). В кассе и отчётах они предлагаться не будут.'
+          : bulkDialog === 'deleteAll'
+          ? 'Будут удалены ВСЕ товары организации вместе с остатками на складе и витринах. Отменить нельзя.'
+          : bulkDialog === 'resetBalances'
+          ? 'Обнулит остатки на всех складах и витринах организации. Товары, история движений и приёмок останутся. Нужно, чтобы перезалить Excel с нуля после ошибочного импорта не в ту точку.'
+          : 'Будут удалены только позиции с нулевым остатком везде. Если у товара есть приёмки, продажи или другая история, удаление может не пройти — такие строки будут пропущены.'}
+        footer={
+          <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => { setBulkDialog(null); setBulkPhrase('') }}>Отмена</Button>
             <Button variant="destructive" disabled={bulkLoading} onClick={() => void runBulkAction()}>
               {bulkLoading ? 'Выполняю...' : 'Подтвердить'}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <Label className="text-xs text-muted-foreground">
+            Введите фразу: <span className="font-mono text-foreground">
+              {bulkDialog === 'deactivate' ? 'ОТКЛЮЧИТЬ ВСЕ'
+                : bulkDialog === 'deleteAll' ? 'УДАЛИТЬ ВСЁ'
+                : bulkDialog === 'resetBalances' ? 'ОБНУЛИТЬ ОСТАТКИ'
+                : 'УДАЛИТЬ ПУСТЫЕ'}
+            </span>
+          </Label>
+          <Input value={bulkPhrase} onChange={(e) => setBulkPhrase(e.target.value)} placeholder="Точно как указано выше" autoComplete="off" />
+        </div>
+      </AppModal>
 
       {/* Карточка товара — открывается по клику на название/иконку в таблице */}
       {/* Диалог управления категориями */}
-      <Dialog open={showCatManager} onOpenChange={(v) => { if (!v) { setShowCatManager(false); setCatEditId(null); setCatDeleteId(null); setNewCatName('') } }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><Tag className="h-4 w-4" />Категории товаров</DialogTitle>
-            <DialogDescription>Создание, переименование и удаление. При удалении категории её товары остаются «Без категории».</DialogDescription>
-          </DialogHeader>
+      <AppModal
+        open={showCatManager}
+        onClose={() => { setShowCatManager(false); setCatEditId(null); setCatDeleteId(null); setNewCatName('') }}
+        title="Категории товаров"
+        description="Создание, переименование и удаление. При удалении категории её товары остаются «Без категории»."
+        icon={<Tag className="h-4 w-4" />}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-3">
           <div className="flex gap-2">
             <Input
               value={newCatName}
@@ -2222,8 +2213,8 @@ export function CatalogPageContent({ embedded = false }: { embedded?: boolean } 
               })
             )}
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </AppModal>
 
       <ProductCardModal
         itemId={cardItemId}

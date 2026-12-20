@@ -21,7 +21,7 @@ import { SortableTh } from '@/components/ui/sortable-th'
 import { useTableSort } from '@/lib/client/use-table-sort'
 import type { SortColumns } from '@/lib/core/table-sort'
 import { formatMoney } from '@/lib/core/format'
-import { StoreEmpty, plural, storeCard } from '@/components/store/store-ui'
+import { StoreEmpty, plural, storeCard, storeTab, storeTabList } from '@/components/store/store-ui'
 import { isAbortError } from '@/lib/is-abort-error'
 import { useStoreApiUrl } from '@/components/store/store-scope'
 import { readApiCache, writeApiCache } from '@/lib/client/use-api-cache'
@@ -244,15 +244,15 @@ export default function StoreAbcPage({ embedded = false }: { embedded?: boolean 
             </Button>
           </>
         )
-        const pill = (active: boolean) => `rounded-xl px-3 py-2 text-sm font-medium transition-all ${active ? 'bg-white text-foreground shadow-sm ring-1 ring-slate-200 dark:bg-white/10 dark:ring-white/10' : 'text-muted-foreground hover:text-foreground'}`
+        const pill = (active: boolean) => storeTab(active)
         const hdrToolbar = (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex gap-1 rounded-2xl border border-border bg-slate-50 p-1 dark:bg-slate-950/50">
+            <div className={storeTabList}>
               <button type="button" onClick={() => setTab('sales')} className={pill(tab === 'sales')}>По продажам</button>
               <button type="button" onClick={() => setTab('stock')} className={pill(tab === 'stock')}>По запасам</button>
             </div>
             {tab === 'sales' ? (
-              <div className="inline-flex gap-1 rounded-2xl border border-border bg-slate-50 p-1 dark:bg-slate-950/50">
+              <div className={storeTabList}>
                 {PERIODS.map((p) => (
                   <button key={p.value} type="button" onClick={() => setPeriod(p.value)} className={pill(period === p.value)}>{p.label}</button>
                 ))}

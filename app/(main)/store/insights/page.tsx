@@ -7,7 +7,7 @@ import {
 
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { Button } from '@/components/ui/button'
-import { StoreChip, StoreStat, StoreStatGrid, StoreSection, storeCard } from '@/components/store/store-ui'
+import { StoreChip, StoreStat, StoreStatGrid, StoreSection, storeCard, storeTab, storeTabList } from '@/components/store/store-ui'
 import { StoreMonthlyReportCard } from '@/components/store/monthly-report-card'
 
 type InsightProduct = {
@@ -129,16 +129,12 @@ export default function StoreInsightsPage() {
           </Button>
         }
         toolbar={
-          <div className="inline-flex gap-1 rounded-2xl border border-border bg-slate-50 p-1 dark:bg-slate-950/50">
+          <div className={storeTabList}>
             {PERIODS.map((p) => (
               <button
                 key={p.value}
                 onClick={() => setDays(p.value)}
-                className={`rounded-xl px-3 py-2 text-sm font-medium transition-all ${
-                  days === p.value
-                    ? 'bg-white text-foreground shadow-sm ring-1 ring-slate-200 dark:bg-white/10 dark:ring-white/10'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+                className={storeTab(days === p.value)}
               >
                 {p.label}
               </button>

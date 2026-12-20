@@ -16,6 +16,19 @@ import { Skeleton } from '@/components/skeleton'
 
 export const storeCard = 'rounded-2xl border border-border bg-white dark:bg-slate-900/60 shadow-sm'
 
+/**
+ * Вкладки раздела. Активная — залитая синяя: на белой шапке прежняя «белая на
+ * белом» вкладка терялась, и было не видно, где находишься.
+ */
+export const storeTabList = 'inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-border bg-slate-100 p-1 dark:bg-slate-950/50'
+export function storeTab(active: boolean) {
+  return `flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition-all sm:px-4 ${
+    active
+      ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 dark:bg-blue-500'
+      : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-white'
+  }`
+}
+
 type Tone = 'neutral' | 'emerald' | 'amber' | 'rose' | 'sky' | 'violet'
 
 const TONE_TEXT: Record<Tone, string> = {

@@ -1,5 +1,6 @@
 'use client'
 
+import { storeTab, storeTabList } from '@/components/store/store-ui'
 import { usePersistentState } from '@/lib/client/use-persistent-state'
 import dynamic from 'next/dynamic'
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
@@ -31,14 +32,14 @@ export default function StoreOrdersPage() {
         accent="emerald"
         backHref="/store"
         toolbar={
-          <div className="inline-flex flex-wrap gap-1 rounded-2xl border border-border bg-white dark:bg-slate-950/50 p-1">
+          <div className={storeTabList}>
             {TABS.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-all sm:px-4 ${tab === key ? 'bg-surface-hover text-foreground shadow-sm ring-1 ring-slate-200 dark:ring-white/10' : 'text-muted-foreground hover:text-slate-900 dark:hover:text-white'}`}
+                className={storeTab(tab === key)}
               >
-                <Icon className={`h-4 w-4 ${tab === key ? 'text-blue-700 dark:text-blue-300' : ''}`} />
+                <Icon className="h-4 w-4" />
                 {label}
               </button>
             ))}

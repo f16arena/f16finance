@@ -11,7 +11,7 @@ import { formatMoney } from '@/lib/core/format'
 import { AppModal } from '@/components/ui/app-modal'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/hooks/use-toast'
-import { StoreChip, StoreEmpty, StoreSection, StoreStat, StoreStatGrid, plural, storeCard } from '@/components/store/store-ui'
+import { StoreChip, StoreEmpty, StoreSection, StoreStat, StoreStatGrid, plural, storeCard, storeTab, storeTabList } from '@/components/store/store-ui'
 import { Clock, Loader2, Printer, RefreshCw, Settings, User, Wallet, CreditCard, ChevronRight, TrendingUp, RotateCcw } from 'lucide-react'
 
 type LiveTotals = { sales: number; cash: number; kaspi: number; count: number }
@@ -306,9 +306,9 @@ export default function StoreShiftsPage() {
           </Button>
         }
         toolbar={
-          <div className="inline-flex flex-wrap gap-1 rounded-2xl border border-border bg-slate-50 dark:bg-slate-950/50 p-1">
+          <div className={storeTabList}>
             {STATUS.map(({ key, label }) => (
-              <button key={key} onClick={() => setStatus(key)} className={`rounded-xl px-3 py-2 text-sm font-medium transition-all sm:px-4 ${status === key ? 'bg-white dark:bg-white/10 text-foreground shadow-sm ring-1 ring-slate-200 dark:ring-white/10' : 'text-muted-foreground hover:text-slate-900 dark:hover:text-white'}`}>{label}</button>
+              <button key={key} onClick={() => setStatus(key)} className={storeTab(status === key)}>{label}</button>
             ))}
           </div>
         }

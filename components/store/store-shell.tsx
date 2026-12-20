@@ -249,7 +249,8 @@ function StoreShellInner({ children }: { children: React.ReactNode }) {
         </aside>
 
         {/* Контент — единственная скроллируемая область */}
-        <div className="min-w-0 flex-1 overflow-y-auto">{children}</div>
+        {/* Серый фон: белые карточки на белой странице сливались, раздел выглядел пустым */}
+        <div className="store-area min-w-0 flex-1 overflow-y-auto bg-[#F3F5F9] dark:bg-transparent">{children}</div>
       </div>
 
       {/* Мобильное меню */}

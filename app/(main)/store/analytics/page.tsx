@@ -6,7 +6,7 @@ import { AlertTriangle, Boxes, CheckCircle2, MoreHorizontal, Package, PackageX, 
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StoreEmpty, StoreRow, StoreSection, StoreStat, StoreStatGrid, plural } from '@/components/store/store-ui'
+import { StoreEmpty, StoreRow, StoreSection, StoreStat, StoreStatGrid, plural, storeTab, storeTabList } from '@/components/store/store-ui'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -282,21 +282,21 @@ export default function StoreAnalyticsPage({ embedded = false }: { embedded?: bo
         <DropdownMenuLabel>Управление аналитикой</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void load(undefined, { fresh: true })} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className="h-4 w-4" />
           Обновить данные
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
-  const pill = (active: boolean) => `rounded-xl px-3 py-2 text-sm font-medium transition-all ${active ? 'bg-white text-foreground shadow-sm ring-1 ring-slate-200 dark:bg-white/10 dark:ring-white/10' : 'text-muted-foreground hover:text-foreground'}`
+  const pill = (active: boolean) => storeTab(active)
   const hdrToolbar = (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex gap-1 rounded-2xl border border-border bg-slate-50 p-1 dark:bg-slate-950/50">
+      <div className={storeTabList}>
         <button type="button" onClick={() => setTab('showcase')} className={pill(tab === 'showcase')}>Витрина (продажи)</button>
         <button type="button" onClick={() => setTab('warehouse')} className={pill(tab === 'warehouse')}>Склад (запасы)</button>
       </div>
       {tab === 'showcase' && (
-        <div className="inline-flex gap-1 rounded-2xl border border-border bg-slate-50 p-1 dark:bg-slate-950/50">
+        <div className={storeTabList}>
           {[{ d: 1, l: 'Сегодня' }, { d: 7, l: 'Неделя' }, { d: 30, l: 'Месяц' }].map((p) => (
             <button key={p.d} type="button" onClick={() => setDays(p.d)} className={pill(days === p.d)}>{p.l}</button>
           ))}

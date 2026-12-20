@@ -27,7 +27,7 @@ import { useDebouncedValue, useUrlState } from '@/lib/hooks/use-url-state'
 import { isAbortError } from '@/lib/is-abort-error'
 import { useStoreApiUrl } from '@/components/store/store-scope'
 import { readApiCache, writeApiCache } from '@/lib/client/use-api-cache'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AppModal } from '@/components/ui/app-modal'
 
 type InventoryLocation = {
   id: string
@@ -620,35 +620,24 @@ function StoreRequestsJournalPageContent({ embedded = false }: { embedded?: bool
         )}
       </div>
 
-      <Dialog
+      <AppModal
         open={requestDetailsOpen}
-        onOpenChange={(open) => {
-          setRequestDetailsOpen(open)
-          if (!open) setSelectedRequest(null)
-        }}
+        onClose={() => { setRequestDetailsOpen(false); setSelectedRequest(null) }}
+        maxWidth="max-w-5xl"
+        icon={<ClipboardList className="h-4 w-4" />}
+        title="Детали заявки"
+        description={selectedRequest ? (
+          <>
+            {formatDateTime(selectedRequest.created_at)} ·{' '}
+            {selectedRequest.company?.name
+              || selectedRequest.target_location?.company?.name
+              || selectedRequest.target_location?.name
+              || 'Точка'}{' '}
+            · <span className="text-foreground/90">№{String(selectedRequest.id).slice(0, 8)}…</span>
+          </>
+        ) : 'Заявка на пополнение витрины'}
       >
-        <DialogContent className="flex h-[85vh] !w-[92vw] !max-w-[92vw] sm:!max-w-[1200px] flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="border-b border-border p-5 text-left">
-            <DialogTitle className="flex items-center gap-2">
-              <ClipboardList className="h-5 w-5 text-amber-600 dark:text-amber-300" />
-              Детали заявки
-            </DialogTitle>
-            <DialogDescription>
-              {selectedRequest ? (
-                <>
-                  {formatDateTime(selectedRequest.created_at)} ·{' '}
-                  {selectedRequest.company?.name
-                    || selectedRequest.target_location?.company?.name
-                    || selectedRequest.target_location?.name
-                    || 'Точка'}{' '}
-                  · <span className="text-foreground/90">№{String(selectedRequest.id).slice(0, 8)}…</span>
-                </>
-              ) : (
-                'Заявка на пополнение витрины'
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 overflow-auto p-5">
+          <div>
             {!selectedRequest ? (
               <p className="text-sm text-muted-foreground">Заявка не выбрана.</p>
             ) : (
@@ -744,8 +733,7 @@ function StoreRequestsJournalPageContent({ embedded = false }: { embedded?: bool
               </div>
             )}
           </div>
-        </DialogContent>
-      </Dialog>
+      </AppModal>
 
       <p className="text-center text-xs text-muted-foreground">
         История заявок · {filtered.length} из {requests.length}
