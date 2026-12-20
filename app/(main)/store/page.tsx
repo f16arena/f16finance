@@ -1,11 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle, ArrowRight, Boxes, ClipboardList, FileText, History, Package,
+  ArrowRight, Boxes, ClipboardList, FileText, History, Package,
   Search, Warehouse, Building2, Activity, Receipt, Users2,
-  PackagePlus, ArchiveX, ScanSearch, CheckCircle2, Scale, PackageX, Store,
+  PackagePlus, ArchiveX, ScanSearch, Scale, PackageX, Store,
+  Banknote, CalendarDays, Coins, ChevronDown, Trophy, Zap,
 } from 'lucide-react'
 import { Skeleton } from '@/components/skeleton'
 
@@ -14,7 +15,10 @@ import { formatMoney } from '@/lib/core/format'
 import { SupplierDebtsWidget } from '@/components/store/supplier-debts-widget'
 import { AdminPageHeader } from '@/components/admin/admin-page-header'
 import { useStoreApiUrl } from '@/components/store/store-scope'
-import { readApiCache, writeApiCache } from '@/lib/client/use-api-cache'
+import { readApiCache, useApiCache, writeApiCache } from '@/lib/client/use-api-cache'
+import {
+  StoreAttention, StoreEmpty, StoreSection, StoreStat, StoreStatGrid, plural, storeCard, type StoreTodo,
+} from '@/components/store/store-ui'
 
 type LowStockRow = {
   item_id: string; name: string; quantity: number; threshold: number
@@ -42,27 +46,48 @@ type AuditTimelineEntry = {
 }
 type SearchResult = { type: string; title: string; subtitle: string; href: string; score: number }
 
-const card = 'rounded-2xl border border-border bg-white dark:bg-slate-900/60 shadow-sm'
+/** Продажи за неделю — тот же ответ, что у монитора продаж в «Аналитике». */
+type SalesWeek = {
+  totals: { amount: number; count: number; avg_check: number }
+  prev: { amount: number; delta_pct: number | null }
+  by_day: Array<{ date: string; amount: number; count: number }>
+  top_items: Array<{ name: string; qty: number; revenue: number }>
+}
 
-const HUBS = [
-  { href: '/store/stock', label: 'Склад', note: 'Остатки, витрина, движения, каталог', icon: Warehouse, color: 'text-emerald-600 dark:text-emerald-300', bg: 'bg-emerald-500/10' },
-  { href: '/store/documents', label: 'Документы', note: 'Приёмка, оприходование, списания, ревизия', icon: FileText, color: 'text-sky-600 dark:text-sky-300', bg: 'bg-sky-500/10' },
-  { href: '/store/orders', label: 'Заявки', note: 'Заявки точек и заказы поставщикам', icon: ClipboardList, color: 'text-violet-600 dark:text-violet-300', bg: 'bg-violet-500/10' },
-  { href: '/store/vendors', label: 'Поставщики', note: 'Поставщики, долги, расходники', icon: Building2, color: 'text-amber-600 dark:text-amber-300', bg: 'bg-amber-500/10' },
-  { href: '/store/sales', label: 'Аналитика', note: 'Продажи, товары, ABC, прогноз', icon: Activity, color: 'text-emerald-600 dark:text-emerald-300', bg: 'bg-emerald-500/10' },
-  { href: '/store/cashbox', label: 'Касса', note: 'Чеки, возвраты, реклама', icon: Receipt, color: 'text-sky-600 dark:text-sky-300', bg: 'bg-sky-500/10' },
-  { href: '/store/clients', label: 'Клиенты', note: 'Клиенты и скидки', icon: Users2, color: 'text-violet-600 dark:text-violet-300', bg: 'bg-violet-500/10' },
+/** Сколько строк остатков показываем сразу: список не должен вытеснять всё остальное. */
+const STOCK_ROWS_COLLAPSED = 7
+/** Сколько последних действий на обзоре; полный журнал — в «Движениях». */
+const ACTIVITY_ROWS = 8
+
+// То, что делают руками каждый день. Разделы целиком есть в меню слева —
+// на обзоре они нужны только телефону, где меню спрятано.
+const QUICK_ACTIONS = [
+  { href: '/store/receipts', label: 'Приёмка', note: 'Принять товар от поставщика', icon: PackagePlus },
+  { href: '/store/requests', label: 'Заявка на витрину', note: 'Выставить товар из подсобки', icon: ClipboardList },
+  { href: '/store/writeoffs', label: 'Списание', note: 'Брак, просрочка, недостача', icon: ArchiveX },
+  { href: '/store/revisions', label: 'Ревизия', note: 'Пересчитать и сверить остатки', icon: ScanSearch },
 ]
 
-/** Русское множественное число: plural(3, ['заявка', 'заявки', 'заявок']). */
-function plural(n: number, forms: [string, string, string]) {
-  const a = Math.abs(n) % 100
-  const b = a % 10
-  if (a > 10 && a < 20) return forms[2]
-  if (b > 1 && b < 5) return forms[1]
-  if (b === 1) return forms[0]
-  return forms[2]
+const HUBS = [
+  { href: '/store/stock', label: 'Склад', note: 'Остатки, витрина, движения, каталог', icon: Warehouse },
+  { href: '/store/documents', label: 'Документы', note: 'Приёмка, оприходование, списания, ревизия', icon: FileText },
+  { href: '/store/orders', label: 'Заявки', note: 'Заявки точек и заказы поставщикам', icon: ClipboardList },
+  { href: '/store/vendors', label: 'Поставщики', note: 'Поставщики, долги, расходники', icon: Building2 },
+  { href: '/store/sales', label: 'Аналитика', note: 'Продажи, товары, ABC, прогноз', icon: Activity },
+  { href: '/store/cashbox', label: 'Касса', note: 'Чеки, возвраты, реклама', icon: Receipt },
+  { href: '/store/clients', label: 'Клиенты', note: 'Клиенты и скидки', icon: Users2 },
+]
+
+/** Сегодняшняя дата в Алматы и дата N дней назад, обе как YYYY-MM-DD. */
+function almatyDay(offsetDays = 0) {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' })
+  if (!offsetDays) return today
+  const d = new Date(`${today}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + offsetDays)
+  return d.toISOString().slice(0, 10)
 }
+
+const WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 
 export default function StoreOverviewPage() {
   const storeUrl = useStoreApiUrl()
@@ -71,6 +96,7 @@ export default function StoreOverviewPage() {
   const [q, setQ] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
+  const [showAllStock, setShowAllStock] = useState(false)
 
   useEffect(() => {
     if (!q.trim()) { setSearchResults([]); return }
@@ -147,7 +173,7 @@ export default function StoreOverviewPage() {
   const fewCount = Math.max(0, (overview?.lowStock ?? 0) - outOfStock)
 
   // Только то, что ждёт человека. Нули не показываем — они не требуют действия.
-  const todo: Array<{ key: string; icon: any; tone: 'amber' | 'rose'; text: string; href: string; cta: string }> = []
+  const todo: StoreTodo[] = []
   if (overview) {
     if (overview.pendingRequests > 0) todo.push({ key: 'req', icon: ClipboardList, tone: 'amber', text: `${overview.pendingRequests} ${plural(overview.pendingRequests, ['заявка ждёт', 'заявки ждут', 'заявок ждут'])} решения`, href: '/store/orders', cta: 'Решить' })
     if (overview.disputedRequests > 0) todo.push({ key: 'disp', icon: Scale, tone: 'rose', text: `${overview.disputedRequests} ${plural(overview.disputedRequests, ['спорная заявка', 'спорные заявки', 'спорных заявок'])}: пришло не столько, сколько выдали`, href: '/store/orders', cta: 'Разобрать' })
@@ -160,15 +186,61 @@ export default function StoreOverviewPage() {
 
   const value = overview?.stockValue
   const valueTotal = value ? value.warehouse + value.showcase : 0
-  const whShare = valueTotal > 0 && value ? Math.round((value.warehouse / valueTotal) * 100) : 0
+
+  // Продажи за 7 дней одним запросом: из него и «сегодня», и неделя, и топ товаров.
+  // Нет права на аналитику — запрос вернёт отказ, и блок продаж просто не рисуется.
+  const weekFrom = almatyDay(-6)
+  const weekTo = almatyDay()
+  const { data: sales, loading: salesLoading } = useApiCache<SalesWeek>(
+    storeUrl(`/api/admin/sales-monitor?from=${weekFrom}&to=${weekTo}`),
+  )
+  const week = useMemo(() => {
+    const byDate = new Map((sales?.by_day || []).map((d) => [String(d.date).slice(0, 10), d]))
+    // Дни без продаж в ответе могут отсутствовать — подставляем нули, чтобы столбиков всегда было семь.
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = almatyDay(i - 6)
+      const row = byDate.get(date)
+      return { date, amount: Number(row?.amount || 0), count: Number(row?.count || 0) }
+    })
+  }, [sales])
+  const today = week[week.length - 1]
+  const weekMax = Math.max(1, ...week.map((d) => d.amount))
+  const showSales = salesLoading || sales !== null
+  const delta = sales?.prev?.delta_pct ?? null
+  const weekDiff = sales ? sales.totals.amount - sales.prev.amount : 0
+
+  const stockRows = [...outRows, ...fewRows]
+  const visibleStock = showAllStock ? stockRows : stockRows.slice(0, STOCK_ROWS_COLLAPSED)
+  const hiddenStock = stockRows.length - visibleStock.length
+  // Сколько позиций не поместилось даже в полный список с сервера.
+  const beyondList = Math.max(0, (overview?.lowStock ?? 0) - lowRows.length)
+
+  // Последние действия — по дням: «Сегодня», «Вчера», дальше датой.
+  const activityGroups = useMemo(() => {
+    const todayKey = almatyDay()
+    const yesterdayKey = almatyDay(-1)
+    const groups: Array<{ key: string; label: string; rows: AuditTimelineEntry[] }> = []
+    for (const e of timeline.slice(0, ACTIVITY_ROWS)) {
+      const key = new Date(e.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Almaty' })
+      let g = groups[groups.length - 1]
+      if (!g || g.key !== key) {
+        const label = key === todayKey ? 'Сегодня' : key === yesterdayKey ? 'Вчера'
+          : new Date(e.created_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Asia/Almaty' })
+        g = { key, label, rows: [] }
+        groups.push(g)
+      }
+      g.rows.push(e)
+    }
+    return groups
+  }, [timeline])
 
   return (
     <div className="app-page-wide space-y-5">
       <AdminPageHeader
         title="Обзор магазина"
-        description="Что требует внимания, что заканчивается и сколько денег лежит в товаре"
+        description="Сколько продали, что требует внимания и сколько денег лежит в товаре"
         icon={<Boxes className="h-5 w-5" />}
-        accent="emerald"
+        accent="blue"
         backHref="/"
         toolbar={
           <div className="relative w-full max-w-xl">
@@ -177,10 +249,10 @@ export default function StoreOverviewPage() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Поиск по магазину: товар, штрихкод, заявка, приёмка…"
-              className="w-full rounded-xl border border-border bg-white dark:bg-slate-950/50 py-2.5 pl-10 pr-3 text-sm text-foreground placeholder-slate-500 focus:border-blue-400/50 focus:outline-none"
+              className="w-full rounded-xl border border-border bg-white py-2.5 pl-10 pr-3 text-sm text-foreground placeholder-slate-500 focus:border-blue-400/50 focus:outline-none focus:ring-2 focus:ring-blue-500/15 dark:bg-slate-950/50"
             />
             {(searching || searchResults.length > 0) && q.trim() && (
-              <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-border bg-white dark:bg-slate-950/95 shadow-2xl backdrop-blur">
+              <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-border bg-white shadow-2xl backdrop-blur dark:bg-slate-950/95">
                 <div className="px-3 py-2 text-[11px] text-slate-500">{searching ? 'Ищу…' : `Найдено: ${searchResults.length}`}</div>
                 <div className="max-h-72 overflow-y-auto">
                   {searchResults.slice(0, 10).map((row, idx) => (
@@ -196,166 +268,240 @@ export default function StoreOverviewPage() {
         }
       />
 
-      {/* Требует внимания */}
-      {!loaded ? (
-        <Skeleton className="h-16 w-full rounded-2xl" />
-      ) : todo.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.07] px-4 py-3.5">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-300" />
-          <div className="text-sm text-emerald-800 dark:text-emerald-100">
-            <span className="font-semibold">Всё спокойно.</span> Заявки разобраны, списания с причинами, ничего не закончилось.
-          </div>
-        </div>
-      ) : (
-        <div className={`${card} overflow-hidden`}>
-          <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" /> Требует внимания
-          </div>
-          <div className="divide-y divide-border">
-            {todo.map((t) => (
-              <Link key={t.key} href={t.href} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]">
-                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${t.tone === 'rose' ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-amber-500/10 text-amber-600 dark:text-amber-300'}`}>
-                  <t.icon className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{t.text}</span>
-                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-slate-500 group-hover:text-foreground">
-                  {t.cta} <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
-                </span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Главные цифры: деньги пришли — деньги лежат — чего нет */}
+      <StoreStatGrid cols={showSales ? 4 : 3}>
+        {showSales && (
+          <>
+            <StoreStat label="Продажи сегодня" tone={today.amount > 0 ? 'emerald' : 'neutral'} icon={<Banknote className="h-3.5 w-3.5" />}
+              href="/store/sales" loading={salesLoading && !sales}
+              value={formatMoney(today.amount)}
+              hint={today.count > 0
+                ? `${today.count} ${plural(today.count, ['чек', 'чека', 'чеков'])} · средний ${formatMoney(Math.round(today.amount / today.count))}`
+                : 'продаж пока не было'} />
+            <StoreStat label="За 7 дней" icon={<CalendarDays className="h-3.5 w-3.5" />}
+              href="/store/sales" loading={salesLoading && !sales}
+              value={formatMoney(sales?.totals.amount || 0)}
+              hint={sales && sales.prev.amount > 0 && delta !== null ? (
+                <>
+                  было {formatMoney(sales.prev.amount)} ·{' '}
+                  <span className={weekDiff >= 0 ? 'font-medium text-emerald-600 dark:text-emerald-300' : 'font-medium text-rose-600 dark:text-rose-300'}>
+                    {weekDiff >= 0 ? '+' : '−'}{formatMoney(Math.abs(weekDiff))} ({delta > 0 ? '+' : ''}{delta}%)
+                  </span>
+                </>
+              ) : `${sales?.totals.count || 0} ${plural(sales?.totals.count || 0, ['чек', 'чека', 'чеков'])}`} />
+          </>
+        )}
+        <StoreStat label="Деньги в товаре" tone="sky" icon={<Coins className="h-3.5 w-3.5" />}
+          href="/store/stock" loading={!loaded}
+          value={formatMoney(valueTotal)}
+          hint={value ? `подсобка ${formatMoney(value.warehouse)} · витрина ${formatMoney(value.showcase)}` : 'по закупочной цене'} />
+        <StoreStat label="Закончилось" tone={outOfStock > 0 ? 'rose' : 'neutral'} icon={<PackageX className="h-3.5 w-3.5" />}
+          href="/store/purchase-plan" loading={!loaded}
+          value={outOfStock.toLocaleString('ru-RU')}
+          hint={outOfStock === 0 && fewCount === 0
+            ? 'всё выше порога'
+            : `${plural(outOfStock, ['позиция', 'позиции', 'позиций'])}${fewCount > 0 ? ` · ещё ${fewCount} на исходе` : ''}`} />
+      </StoreStatGrid>
+
+      <StoreAttention
+        loading={!loaded}
+        items={todo}
+        calm={<><span className="font-semibold">Всё спокойно.</span> Заявки разобраны, списания с причинами, ничего не закончилось.</>}
+      />
 
       <div className="grid gap-5 lg:grid-cols-3">
-        {/* Остатки под контролем */}
-        <div className={`${card} overflow-hidden lg:col-span-2`}>
-          <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <div>
-              <div className="text-sm font-semibold text-foreground">Остатки под контролем</div>
-              <div className="text-xs text-muted-foreground">
-                {loaded
-                  ? overview!.lowStock === 0
-                    ? 'Всё выше порога'
-                    : `Закончилось ${outOfStock} · мало ${fewCount}`
-                  : 'Считаю…'}
+        <div className="space-y-5 lg:col-span-2">
+          {/* Остатки под контролем */}
+          <StoreSection
+            flush
+            title="Остатки под контролем"
+            subtitle={loaded
+              ? overview!.lowStock === 0 ? 'Всё выше порога' : `Закончилось ${outOfStock} · на исходе ${fewCount}`
+              : 'Считаю…'}
+            action={
+              <Link href="/store/purchase-plan" className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-body transition-colors hover:bg-slate-50 dark:hover:bg-white/5">
+                План закупа <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            }
+          >
+            {!loaded ? (
+              <div className="space-y-2 p-4">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
+            ) : stockRows.length === 0 ? (
+              <StoreEmpty
+                icon={<Package className="h-5 w-5" />}
+                title="Ни один товар не опустился ниже порога"
+                hint="Порог задаётся в карточке товара — «Минимальный остаток»."
+              />
+            ) : (
+              <div className="divide-y divide-border">
+                {visibleStock.map((row) => <StockRow key={row.item_id} row={row} />)}
+                {(hiddenStock > 0 || showAllStock) && stockRows.length > STOCK_ROWS_COLLAPSED && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllStock((v) => !v)}
+                    className="flex w-full items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/[0.06] dark:text-blue-300"
+                  >
+                    {showAllStock ? 'Свернуть' : `Показать ещё ${hiddenStock}`}
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showAllStock ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+                {beyondList > 0 && (showAllStock || stockRows.length <= STOCK_ROWS_COLLAPSED) && (
+                  <Link href="/store/stock" className="block px-4 py-2.5 text-center text-xs font-medium text-muted-foreground hover:text-foreground">
+                    Ещё {beyondList} — на складе
+                  </Link>
+                )}
               </div>
-            </div>
-            <Link href="/store/purchase-plan" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-body hover:bg-slate-50 dark:hover:bg-white/5">
-              План закупа <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-          {!loaded ? (
-            <div className="space-y-2 p-4">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
-          ) : lowRows.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-              Ни один товар не опустился ниже порога.
-              <div className="mt-1 text-xs">Порог задаётся в карточке товара — «Минимальный остаток».</div>
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {[...outRows, ...fewRows].map((row) => <StockRow key={row.item_id} row={row} />)}
-              {(overview!.lowStock > lowRows.length) && (
-                <Link href="/store/stock" className="block px-4 py-2.5 text-center text-xs font-medium text-muted-foreground hover:text-foreground">
-                  Ещё {overview!.lowStock - lowRows.length} — на складе
-                </Link>
-              )}
-            </div>
-          )}
+            )}
+          </StoreSection>
+
+          {/* Последние действия */}
+          <StoreSection
+            flush
+            icon={<History className="h-4 w-4" />}
+            title="Последние действия"
+            action={
+              <Link href="/store/movements" className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-foreground">
+                Все движения <ArrowRight className="h-3 w-3" />
+              </Link>
+            }
+          >
+            {!loaded ? (
+              <div className="space-y-3 px-4 py-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <Skeleton className="h-8 w-8 rounded-lg" />
+                    <Skeleton className="h-4 flex-1" />
+                    <Skeleton className="h-3 w-16" />
+                  </div>
+                ))}
+              </div>
+            ) : timeline.length === 0 ? (
+              <StoreEmpty title="Действий пока нет" hint="Здесь появятся приёмки, заявки, списания и ревизии." />
+            ) : (
+              <div>
+                {activityGroups.map((g) => (
+                  <div key={g.key}>
+                    <div className="border-b border-border bg-slate-50/70 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.02]">{g.label}</div>
+                    <div className="divide-y divide-border border-b border-border last:border-b-0">
+                      {g.rows.map((e) => {
+                        const m = activityMeta(e.entity_type, e.action)
+                        const actor = (e.actor_staff?.full_name || '').trim()
+                        const detail = activityDetail(e)
+                        const Icon = m.icon
+                        return (
+                          <div key={e.id} className="flex items-center gap-3 px-4 py-2.5">
+                            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 dark:bg-white/5"><Icon className={`h-4 w-4 ${m.color}`} /></span>
+                            <div className="min-w-0 flex-1 truncate text-sm text-body">
+                              {m.phrase}
+                              {detail ? <span className="text-muted-foreground"> · {detail}</span> : null}
+                              {/* Без исполнителя — действие пришло с кассы или из Telegram; слово «Система» в каждой строке ничего не сообщает. */}
+                              {actor ? <span className="text-muted-foreground"> · {actor}</span> : null}
+                            </div>
+                            <span className="shrink-0 text-xs tabular-nums text-slate-500">{new Date(e.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </StoreSection>
         </div>
 
         <div className="space-y-5">
-          {/* Деньги в товаре */}
-          <div className={`${card} p-4`}>
-            <div className="text-sm font-semibold text-foreground">Деньги в товаре</div>
-            <div className="text-xs text-muted-foreground">По закупочной цене</div>
-            {!loaded || !value ? (
-              loaded ? <div className="mt-3 text-sm text-muted-foreground">Обновите страницу — цифры появятся.</div>
-                : <Skeleton className="mt-3 h-20 w-full" />
-            ) : (
-              <>
-                <div className="mt-3 text-3xl font-bold tabular-nums tracking-tight text-foreground">{formatMoney(valueTotal)}</div>
-                <div className="mt-0.5 text-xs text-muted-foreground">
-                  {value.positions} {plural(value.positions, ['позиция', 'позиции', 'позиций'])} в наличии
-                </div>
-                <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/5">
-                  <div className="bg-sky-500" style={{ width: `${whShare}%` }} />
-                  <div className="bg-emerald-500" style={{ width: `${100 - whShare}%` }} />
-                </div>
-                <div className="mt-3 space-y-1.5 text-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2 w-2 rounded-full bg-sky-500" /><Warehouse className="h-3.5 w-3.5" /> Подсобка</span>
-                    <span className="font-semibold tabular-nums text-foreground">{formatMoney(value.warehouse)}</span>
+          {/* Продажи за неделю */}
+          {showSales && (
+            <StoreSection
+              icon={<Activity className="h-4 w-4" />}
+              title="Продажи за неделю"
+              subtitle={sales ? `${sales.totals.count} ${plural(sales.totals.count, ['чек', 'чека', 'чеков'])} · средний ${formatMoney(sales.totals.avg_check)}` : 'Считаю…'}
+              action={
+                <Link href="/store/sales" className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-foreground">
+                  Аналитика <ArrowRight className="h-3 w-3" />
+                </Link>
+              }
+            >
+              {!sales ? (
+                <Skeleton className="h-36 w-full" />
+              ) : (
+                <>
+                  <div className="flex h-24 items-end gap-1.5">
+                    {week.map((d, i) => {
+                      const isToday = i === week.length - 1
+                      return (
+                        <div key={d.date} className="flex h-full flex-1 flex-col justify-end" title={`${new Date(`${d.date}T00:00:00Z`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}: ${formatMoney(d.amount)} · ${d.count} ${plural(d.count, ['чек', 'чека', 'чеков'])}`}>
+                          <div
+                            className={`w-full rounded-md ${isToday ? 'bg-blue-600 dark:bg-blue-500' : 'bg-blue-500/25 dark:bg-blue-400/25'}`}
+                            style={{ height: `${Math.max(d.amount > 0 ? 6 : 2, (d.amount / weekMax) * 100)}%` }}
+                          />
+                        </div>
+                      )
+                    })}
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-muted-foreground"><span className="h-2 w-2 rounded-full bg-emerald-500" /><Store className="h-3.5 w-3.5" /> Витрина</span>
-                    <span className="font-semibold tabular-nums text-foreground">{formatMoney(value.showcase)}</span>
+                  <div className="mt-1.5 flex gap-1.5">
+                    {week.map((d, i) => (
+                      <div key={d.date} className={`flex-1 text-center text-[10px] uppercase ${i === week.length - 1 ? 'font-semibold text-foreground' : 'text-slate-500'}`}>
+                        {WEEKDAYS[new Date(`${d.date}T00:00:00Z`).getUTCDay()]}
+                      </div>
+                    ))}
                   </div>
-                </div>
-              </>
-            )}
-          </div>
+                  {sales.top_items.length > 0 && (
+                    <div className="mt-4 border-t border-border pt-3">
+                      <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <Trophy className="h-3 w-3" /> Лучше всего продаётся
+                      </div>
+                      <div className="space-y-1.5">
+                        {sales.top_items.slice(0, 5).map((it, i) => (
+                          <div key={it.name} className="flex items-center gap-2 text-sm">
+                            <span className="w-4 shrink-0 text-xs tabular-nums text-slate-400">{i + 1}</span>
+                            <span className="min-w-0 flex-1 truncate text-body" title={it.name}>{it.name}</span>
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{Number(it.qty).toLocaleString('ru-RU')} шт</span>
+                            <span className="w-20 shrink-0 text-right font-medium tabular-nums text-foreground">{formatMoney(it.revenue)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </StoreSection>
+          )}
+
+          {/* Быстрые действия */}
+          <StoreSection flush icon={<Zap className="h-4 w-4" />} title="Быстрые действия">
+            <div className="divide-y divide-border">
+              {QUICK_ACTIONS.map((a) => (
+                <Link key={a.href} href={a.href} className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-700 dark:text-blue-300"><a.icon className="h-4 w-4" /></span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-foreground">{a.label}</div>
+                    <div className="truncate text-[11px] text-muted-foreground">{a.note}</div>
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-foreground" />
+                </Link>
+              ))}
+            </div>
+          </StoreSection>
 
           <SupplierDebtsWidget />
         </div>
       </div>
 
-      {/* Разделы магазина */}
-      <div>
+      {/* Разделы — только там, где меню слева спрятано (телефон, узкий планшет) */}
+      <div className="md:hidden">
         <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Разделы</div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {HUBS.map((h) => (
-            <Link key={h.href} href={h.href} className={`${card} group flex flex-col gap-2.5 p-3.5 transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md dark:hover:border-white/20`}>
-              <div className={`grid h-9 w-9 place-items-center rounded-xl ${h.bg}`}><h.icon className={`h-4.5 w-4.5 ${h.color}`} /></div>
+            <Link key={h.href} href={h.href} className={`${storeCard} flex flex-col gap-2.5 p-3.5 transition active:scale-[0.98]`}>
+              <div className="grid h-9 w-9 place-items-center rounded-xl bg-blue-500/10 text-blue-700 dark:text-blue-300"><h.icon className="h-4 w-4" /></div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1 text-sm font-semibold text-foreground">{h.label}<ArrowRight className="h-3.5 w-3.5 text-slate-400 opacity-0 transition group-hover:translate-x-0.5 group-hover:opacity-100" /></div>
+                <div className="text-sm font-semibold text-foreground">{h.label}</div>
                 <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{h.note}</div>
               </div>
             </Link>
           ))}
         </div>
-      </div>
-
-      {/* Последние действия */}
-      <div className={`${card} overflow-hidden`}>
-        <div className="flex items-center gap-2 border-b border-border px-4 py-3 text-sm font-semibold text-foreground">
-          <History className="h-4 w-4 text-violet-500 dark:text-violet-300" /> Последние действия
-        </div>
-        {!loaded ? (
-          <div className="space-y-3 px-4 py-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-3">
-                <Skeleton className="h-8 w-8 rounded-lg" />
-                <Skeleton className="h-4 flex-1" />
-                <Skeleton className="h-3 w-16" />
-              </div>
-            ))}
-          </div>
-        ) : timeline.length === 0 ? (
-          <div className="px-4 py-10 text-center text-sm text-slate-400">Действий пока нет.</div>
-        ) : (
-          <div className="divide-y divide-border">
-            {timeline.map((e) => {
-              const m = activityMeta(e.entity_type, e.action)
-              const actor = (e.actor_staff?.full_name || '').trim()
-              const detail = activityDetail(e)
-              const Icon = m.icon
-              return (
-                <div key={e.id} className="flex items-center gap-3 px-4 py-2.5">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 dark:bg-white/5"><Icon className={`h-4 w-4 ${m.color}`} /></span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm text-body">
-                      {m.phrase}
-                      {detail ? <span className="text-muted-foreground"> · {detail}</span> : null}
-                    </div>
-                    <div className="text-[11px] text-slate-500">{actor || 'Система'}</div>
-                  </div>
-                  <span className="shrink-0 text-xs tabular-nums text-slate-500">{new Date(e.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                </div>
-              )
-            })}
-          </div>
-        )}
       </div>
     </div>
   )
