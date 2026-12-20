@@ -165,13 +165,20 @@ export default function WarehousePage({ embedded = false }: { embedded?: boolean
   // ?company_id= в URL имеет приоритет над сохранённым значением (эффект ниже
   // срабатывает после загрузки из localStorage и перекрывает её).
   const [chosenCompanyId, setChosenCompanyId] = usePersistentState<string | null>('store.companyId', null)
+  const [urlCompanyId, setUrlCompanyId] = useState<string | null>(null)
   useEffect(() => {
     try {
       const fromUrl = new URLSearchParams(window.location.search).get('company_id')
-      if (fromUrl) setChosenCompanyId(fromUrl)
+      if (fromUrl) { setChosenCompanyId(fromUrl); setUrlCompanyId(fromUrl) }
     } catch { /* noop */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Какую точку реально запрашиваем: ссылка с ?company_id= → точка магазина из
+  // шапки → выбор в селекте страницы. ПОЧЕМУ точка из шапки обязана участвовать:
+  // при ней селект страницы скрыт, и запрос без company_id уходил на серверный
+  // дефолт — первую по алфавиту точку. Товар лежал на одной точке, а страница
+  // показывала пустой склад другой, и переключить было нечем.
+  const activeCompanyId = urlCompanyId || storeCompanyId || chosenCompanyId
 
   const [addMode, setAddMode] = useState<AddMode>('barcode')
   const [lines, setLines] = useState<StockLine[]>([])
@@ -223,12 +230,12 @@ export default function WarehousePage({ embedded = false }: { embedded?: boolean
 
   // SWR-кэш: повторное открытие склада показывает прошлые данные мгновенно,
   // свежие подтягиваются фоном; после мутаций зовём load() (refresh).
-  const warehouseUrl = chosenCompanyId
-    ? `/api/admin/store/warehouse?company_id=${encodeURIComponent(chosenCompanyId)}`
+  const warehouseUrl = activeCompanyId
+    ? `/api/admin/store/warehouse?company_id=${encodeURIComponent(activeCompanyId)}`
     : '/api/admin/store/warehouse'
   const { data: whData, loading, error, refresh: load } = useApiCache<WarehouseData>(warehouseUrl)
   const companies = whData?.companies || []
-  const selectedCompanyId = chosenCompanyId ?? whData?.selectedCompanyId ?? null
+  const selectedCompanyId = activeCompanyId ?? whData?.selectedCompanyId ?? null
   const warehouseLoc = whData?.warehouse || null
   // Мемо: иначе новый массив на каждый рендер — фильтр и сортировка каталога
   // (тысячи позиций) пересчитывались бы вхолостую

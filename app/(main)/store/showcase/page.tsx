@@ -235,24 +235,31 @@ export default function ShowcasePage({ embedded = false }: { embedded?: boolean 
   // ?company_id= в URL имеет приоритет над сохранённым значением (эффект ниже
   // срабатывает после загрузки из localStorage и перекрывает её).
   const [chosenCompanyId, setChosenCompanyId] = usePersistentState<string | null>('store.companyId', null)
+  const [urlCompanyId, setUrlCompanyId] = useState<string | null>(null)
   useEffect(() => {
     try {
       const fromUrl = new URLSearchParams(window.location.search).get('company_id')
-      if (fromUrl) setChosenCompanyId(fromUrl)
+      if (fromUrl) { setChosenCompanyId(fromUrl); setUrlCompanyId(fromUrl) }
     } catch { /* noop */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Какую точку реально запрашиваем: ссылка с ?company_id= → точка магазина из
+  // шапки → выбор в селекте страницы. ПОЧЕМУ точка из шапки обязана участвовать:
+  // при ней селект страницы скрыт, и запрос без company_id уходил на серверный
+  // дефолт — первую по алфавиту точку. Товар лежал на одной точке, а страница
+  // показывала пустой склад другой, и переключить было нечем.
+  const activeCompanyId = urlCompanyId || storeCompanyId || chosenCompanyId
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [showPrintLabels, setShowPrintLabels] = useState(false)
 
   // SWR-кэш: повторное открытие витрины показывает прошлые данные мгновенно,
   // свежие подтягиваются фоном; после мутаций зовём load() (refresh).
-  const showcaseUrl = chosenCompanyId
-    ? `/api/admin/store/showcase?company_id=${encodeURIComponent(chosenCompanyId)}`
+  const showcaseUrl = activeCompanyId
+    ? `/api/admin/store/showcase?company_id=${encodeURIComponent(activeCompanyId)}`
     : '/api/admin/store/showcase'
   const { data: scData, loading, error, refresh: load } = useApiCache<ShowcaseData>(showcaseUrl)
   const companies = scData?.companies || []
-  const selectedCompanyId = chosenCompanyId ?? scData?.selectedCompanyId ?? null
+  const selectedCompanyId = activeCompanyId ?? scData?.selectedCompanyId ?? null
   const showcase = scData?.showcase || null
   const warehouse = scData?.warehouse || null
   const balances = scData?.balances || []
