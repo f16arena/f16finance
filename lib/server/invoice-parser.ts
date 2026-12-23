@@ -256,22 +256,17 @@ export function findSupplierIdByMemory(items: ParsedInvoiceItem[], mappings: Nam
   return best.id
 }
 
-/** Фото накладной → строки. Каталог здесь не нужен: сопоставление идёт отдельно. */
-export async function parseInvoiceWithGPT(imageDataUrl: string): Promise<ParsedInvoice> {
-  const raw = await askJson(
-    [
-      // 'high' ужимает фото, и мелкие колонки путались; полный размер есть только у gpt-5.
-      { type: 'image_url', image_url: { url: imageDataUrl, detail: invoiceAiModel().startsWith('gpt-5') ? 'original' : 'high' } },
-      { type: 'text', text: READ_RULES },
-    ],
-    12_000,
-  )
-  return normalizeParsedInvoice(raw)
-}
-
-/** Текст PDF → строки. */
-export async function parseInvoiceTextWithGPT(text: string): Promise<ParsedInvoice> {
-  return normalizeParsedInvoice(await askJson(`${READ_RULES}\n\nТекст документа:\n${text.slice(0, 30_000)}`, 12_000))
+/**
+ * Фото или PDF накладной → строки. Каталог здесь не нужен: сопоставление идёт
+ * отдельно. PDF читает сам ИИ: библиотека pdf-parse на сервере не запускалась и
+ * роняла весь роут, даже когда загружали обычное фото.
+ */
+export async function parseInvoiceWithGPT(dataUrl: string): Promise<ParsedInvoice> {
+  const file = dataUrl.startsWith('data:application/pdf')
+    ? { type: 'file', file: { filename: 'invoice.pdf', file_data: dataUrl } }
+    // 'high' ужимает фото, и мелкие колонки путались; полный размер есть только у gpt-5.
+    : { type: 'image_url', image_url: { url: dataUrl, detail: invoiceAiModel().startsWith('gpt-5') ? 'original' : 'high' } }
+  return normalizeParsedInvoice(await askJson([file, { type: 'text', text: READ_RULES }], 12_000))
 }
 
 export type InvoiceTotalsCheck = {

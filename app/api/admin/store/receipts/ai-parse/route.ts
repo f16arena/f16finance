@@ -1,5 +1,3 @@
-import { PDFParse } from 'pdf-parse'
-
 import { logAiUsageSafe } from '@/lib/ai/usage-tracker'
 import { requireCapability } from '@/lib/server/capabilities'
 import { requireOrgFeature } from '@/lib/server/entitlements'
@@ -7,9 +5,7 @@ import {
   checkInvoiceTotals,
   invoiceAiModel,
   matchInvoiceItemsWithAi,
-  parseInvoiceTextWithGPT,
   parseInvoiceWithGPT,
-  type ParsedInvoice,
 } from '@/lib/server/invoice-parser'
 import { fetchInventoryItemsForMatching, fetchInvoiceNameMappings, fetchInvoiceSupplierContext } from '@/lib/server/repositories/invoice'
 import { resolveCompanyScope } from '@/lib/server/organizations'
@@ -45,7 +41,7 @@ async function urlToDataUrl(url: string) {
   const bytes = new Uint8Array(await response.arrayBuffer())
   const mime = detectMimeFromUrl(url)
   const base64 = Buffer.from(bytes).toString('base64')
-  return { dataUrl: `data:${mime};base64,${base64}`, bytes, mime }
+  return { dataUrl: `data:${mime};base64,${base64}`, mime }
 }
 
 function parseAiJson<T>(text: string): T {
@@ -143,22 +139,6 @@ async function suggestCogsCategory(params: {
   }
 }
 
-async function parseInvoiceFromPdfText(pdfBytes: Uint8Array): Promise<ParsedInvoice> {
-  const parser = new PDFParse({ data: Buffer.from(pdfBytes) })
-  let parsedPdf: { text?: string } | null = null
-  try {
-    parsedPdf = await parser.getText()
-  } finally {
-    await parser.destroy()
-  }
-  const rawText = String(parsedPdf?.text || '').trim()
-  if (!rawText || rawText.length < 20) {
-    throw new Error('PDF пустой или текст не распознан. Попробуйте фото накладной.')
-  }
-
-  return parseInvoiceTextWithGPT(rawText)
-}
-
 export async function POST(req: Request) {
   try {
     const access = await getRequestAccessContext(req)
@@ -204,9 +184,7 @@ export async function POST(req: Request) {
     const apiKey = process.env.OPENAI_API_KEY
     const model = invoiceAiModel()
 
-    const parsed = fileData.mime === 'application/pdf'
-      ? await parseInvoiceFromPdfText(fileData.bytes)
-      : await parseInvoiceWithGPT(fileData.dataUrl)
+    const parsed = await parseInvoiceWithGPT(fileData.dataUrl)
     if (parsed.items.length === 0) {
       throw new Error('На файле не нашлось строк с товарами. Сфотографируйте накладную целиком и ровно.')
     }
