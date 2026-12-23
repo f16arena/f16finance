@@ -1,6 +1,6 @@
 # Orda Point — CLAUDE.md
 
-Система управления игровым клубом / точкой продаж. Три клиента на одной БД Supabase через единый Next.js API.
+Система управления игровым клубом / точкой продаж. Два клиента на одной БД Supabase через единый Next.js API.
 
 ## Главное правило архитектуры
 
@@ -8,7 +8,6 @@
 
 Electron apps общаются с сервером через:
 - Operator: `x-point-device-token` header → `/api/point/*`
-- Kiosk: `x-device-token` + `x-client-secret` → `/api/kiosk/*`
 
 ## Аутентификация
 
@@ -16,7 +15,6 @@ Electron apps общаются с сервером через:
 |--------|----------|-----------------|
 | Web admin/staff | Supabase Auth (сессионные куки) | `lib/server/request-auth.ts` → `getRequestAccessContext()` |
 | Operator desktop | `x-point-device-token` в заголовке | `lib/server/point-devices.ts` → `requirePointDevice()` |
-| Kiosk | `x-device-token` + `x-client-secret` | `/api/kiosk/*` internal auth |
 
 ## Роли (staffRole)
 
@@ -29,13 +27,12 @@ SuperAdmin (`isSuperAdmin`) обходит все ограничения.
 |------|-----------|
 | `proxy.ts` | Middleware: мультитенантность, auth, редиректы |
 | `lib/server/request-auth.ts` | `getRequestAccessContext()` — стандартный способ авторизовать API route |
-| `lib/server/point-devices.ts` | `requirePointDevice()` — авторизация operator/kiosk по токену |
+| `lib/server/point-devices.ts` | `requirePointDevice()` — авторизация кассы по токену |
 | `lib/server/organizations.ts` | `resolveCompanyScope()` — возвращает `allowedCompanyIds` (null = все) |
 | `lib/server/audit.ts` | `writeAuditLog()` — логировать действия |
 | `lib/server/supabase.ts` | `createAdminSupabaseClient()` — обходит RLS |
 | `lib/domain/salary.ts` | Расчёт зарплаты (чистая логика) |
 | `components/sidebar.tsx` | Навигация — сюда добавлять новые пункты меню |
-| `desktop/kiosk/main/main.js` | Electron main process киоска |
 | `desktop/operator/electron.cjs` | Electron main process оператора |
 
 ## Паттерны кода в API routes
@@ -82,14 +79,11 @@ export async function POST(request: Request) {
 
 ## Что не сделано / TODO
 
-- QR-логин в киоске (заглушка на WelcomeScreen)
 - Загрузка обложек файлом (сейчас только URL)
-- Автозапуск `setup-windows.ps1` при NSIS-инсталле киоска
 
 ## Деплой
 
 - **Web**: push в `main` → свой сервер cloud-001 сам подтягивает и пересобирает за ~1–4 мин (`deploy/vps/deploy.sh`, лог `/var/log/orda-deploy.log`). Vercel и облачный Supabase выводятся из работы — runbook `deploy/vps/README.md`. Supabase свой: `https://db.ordaops.kz`
-- **Kiosk**: `cd desktop/kiosk && npm run build` → GitHub Release
 - **Operator**: `cd desktop/operator && npm run build` → GitHub Release
 - **Supabase миграции**: на сервере `docker exec -i supabase-db psql -U supabase_admin -d postgres < файл.sql` (или SQL Editor в Studio на db.ordaops.kz)
 

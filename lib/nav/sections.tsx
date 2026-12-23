@@ -52,7 +52,6 @@ import {
   Warehouse,
   Gamepad2,
   Map as MapIcon,
-  Paintbrush,
   TrendingDown,
   TrendingUp,
   Trophy,
@@ -101,13 +100,12 @@ export type NavSection = {
 // «Точки и устройства» → проект → «Станции». Теперь каждый раздел — свой пункт
 // меню; точка выбирается переключателем на странице и запоминается.
 const ARENA_ITEMS: NavItem[] = [
-  { href: '/arena/hall', label: 'Игровой зал', icon: Activity, note: 'Занятость, старт и стоп сессий, баланс клиента' },
+  { href: '/arena/hall', label: 'Игровой зал', icon: Activity, note: 'Занятость, старт и стоп сессий' },
   { href: '/arena/bookings', label: 'Брони станций', icon: CalendarDays, note: 'Брони по дням' },
   { href: '/arena/stations', label: 'Станции и тарифы', icon: Monitor, note: 'Зоны, станции, тарифы, железо' },
   { href: '/arena/map', label: 'Карта зала', icon: MapIcon, note: 'Расстановка станций' },
   { href: '/arena/games', label: 'Каталог игр', icon: Gamepad2, note: 'Игры и пути запуска на станциях' },
   { href: '/arena/analytics', label: 'Аналитика зала', icon: BarChart3, note: 'Выручка, сессии и часы пик' },
-  { href: '/arena/kiosk', label: 'Киоск и брендинг', icon: Paintbrush, note: 'Оформление киоска и ключ подключения' },
 ]
 
 // Разделы ниши: показываются, только если в организации есть точка этой ниши

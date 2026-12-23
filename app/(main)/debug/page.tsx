@@ -156,7 +156,7 @@ const TABLE_GROUPS: TableGroup[] = [
     ],
   },
   {
-    title: 'Arena / Simulation / Kiosk',
+    title: 'Arena / Simulation',
     tables: [
       'arena_games_catalog',
       'arena_map_decorations',
@@ -164,7 +164,6 @@ const TABLE_GROUPS: TableGroup[] = [
       'arena_tech_logs',
       'simulation_tariffs',
       'simulation_zones',
-      'kiosk_client_tokens',
     ],
   },
   {

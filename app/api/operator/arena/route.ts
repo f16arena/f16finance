@@ -10,7 +10,6 @@ import { getCurrentOpenShift } from '@/lib/server/point-shifts'
 import { kzKaspiBeforeMidnight, resolveKzShift } from '@/lib/core/kz-shift'
 import { escapeTelegramHtml } from '@/lib/telegram/message-kit'
 import { sendTelegramMessage } from '@/lib/telegram/send'
-import { broadcastKioskCommand } from '@/lib/server/kiosk-broadcast'
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status })
@@ -387,8 +386,7 @@ export async function POST(request: Request) {
         .eq('id', stationId)
         .eq('point_project_id', projectId)
         .maybeSingle()
-      // Чужая станция → отказ: иначе broadcastKioskCommand ниже отправлял
-      // команду в канал kiosk:{stationId} киоска другого арендатора.
+      // Чужая станция → отказ: станция обязана принадлежать проекту.
       if (!stationRow) return json({ error: 'station-not-found' }, 404)
       const stationName = (stationRow as any)?.name || stationId
 
@@ -442,11 +440,6 @@ export async function POST(request: Request) {
         }
       }
 
-      void broadcastKioskCommand(stationId, {
-        type: 'start_session',
-        durationSec: Math.round((endsAt.getTime() - startedAt.getTime()) / 1000),
-        tariffName: tariff.name,
-      })
       return json({ ok: true, data: arenaSession })
     }
 
@@ -465,8 +458,6 @@ export async function POST(request: Request) {
       if (updateError) throw updateError
 
       notified5minMap.delete(sessionId)
-      const endedStationId = (session as any)?.station_id as string | undefined
-      if (endedStationId) void broadcastKioskCommand(endedStationId, { type: 'end_session' })
       return json({ ok: true, data: session })
     }
 
@@ -503,8 +494,6 @@ export async function POST(request: Request) {
       if (updateError) throw updateError
 
       notified5minMap.delete(sessionId)
-      const refundStationId = (sess as any)?.station_id as string | undefined
-      if (refundStationId) void broadcastKioskCommand(refundStationId, { type: 'end_session' })
       return json({ ok: true, data: updSess, refund: { amount: refundAmount, cash: refundCash, kaspi: refundKaspi } })
     }
 
@@ -629,8 +618,6 @@ export async function POST(request: Request) {
       }
 
       notified5minMap.delete(sessionId)
-      const extStationId = (current as any).station_id as string | undefined
-      if (extStationId) void broadcastKioskCommand(extStationId, { type: 'extend_session', addSec: extraMinutes * 60 })
       return json({ ok: true, data: updatedSession })
     }
 

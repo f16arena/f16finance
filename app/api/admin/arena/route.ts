@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server'
 import { isIP } from 'node:net'
-import { randomBytes } from 'node:crypto'
 import { resolveCompanyScope } from '@/lib/server/organizations'
 import { getRequestAccessContext } from '@/lib/server/request-auth'
 import { requireAddon } from '@/lib/server/entitlements'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
-import { sanitizeOrFilterValue } from '@/lib/server/postgrest-filter'
 import { writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/capabilities'
 import { effectiveZoneExtensionHourly } from '@/lib/core/arena-zone-extension-hourly'
-import { broadcastKioskCommand } from '@/lib/server/kiosk-broadcast'
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status })
@@ -161,7 +158,7 @@ export async function GET(request: Request) {
     ] = await Promise.all([
       supabase
         .from('point_projects')
-        .select('id, name, arena_logo_url, arena_cover_url, arena_accent, arena_description, arena_provisioning_key')
+        .select('id, name, arena_logo_url, arena_cover_url, arena_accent, arena_description')
         .eq('id', projectId)
         .single(),
       withCompany(supabase.from('arena_zones').select('*').eq('point_project_id', projectId)).order('name'),
@@ -259,7 +256,6 @@ export async function POST(request: Request) {
       deleteZone: 'stations.delete_zone',
       createStation: 'stations.create_station',
       updateStation: 'stations.edit_station',
-      updateStationKioskTheme: 'stations.edit_kiosk_background',
       deleteStation: 'stations.delete_station',
       createTariff: 'stations.create_tariff',
       updateTariff: 'stations.edit_tariff',
@@ -274,12 +270,8 @@ export async function POST(request: Request) {
       upsertStationGame: 'stations.edit_station_game',
       deleteStationGame: 'stations.delete_station_game',
       bulkUpsertZoneGames: 'stations.bulk_upsert_games',
-      topUpClientBalance: 'stations.top_up_balance',
-      searchClient: 'stations.top_up_balance',
       adminStartSession: 'stations.admin_start_session',
       adminEndSession: 'stations.admin_end_session',
-      rotateProjectProvisioningKey: 'stations.rotate_provisioning_key',
-      updateProjectBranding: 'stations.update_branding',
       getAnalytics: 'stations.get_analytics',
     }
     const requiredCap = ACTION_TO_CAPABILITY[String(body.action)]
@@ -384,39 +376,6 @@ export async function POST(request: Request) {
       if (device_ip !== undefined) update.device_ip = normalizeDeviceIp(device_ip)
       if (device_mac !== undefined) update.device_mac = normalizeDeviceMac(device_mac)
       if (station_code !== undefined) update.station_code = String(station_code || '').trim() || null
-      const { data, error } = await supabase.from('arena_stations').update(update).eq('id', stationId).select().single()
-      if (error) throw error
-      return json({ ok: true, data })
-    }
-
-    if (body.action === 'updateStationKioskTheme') {
-      const { stationId, kiosk_bg_type, kiosk_bg_value, kiosk_accent, kiosk_logo_url, kiosk_announcement } = body
-      if (!stationId) return json({ error: 'stationId required' }, 400)
-      // Оформление киоска и объявление на нём — разные решения, и в каталоге
-      // у них разные права. Оформление видит гость краем глаза; объявление он
-      // читает — им сообщают о ценах, акциях и правилах зала. Оба права до сих
-      // пор не значили ничего: действие одно, и в карте прав его не было.
-      const touchesTheme =
-        kiosk_bg_type !== undefined ||
-        kiosk_bg_value !== undefined ||
-        kiosk_accent !== undefined ||
-        kiosk_logo_url !== undefined
-      if (touchesTheme) {
-        const denied = await requireCapability(access, 'stations.edit_theme')
-        if (denied) return denied as any
-      }
-      if (kiosk_announcement !== undefined) {
-        const denied = await requireCapability(access, 'stations.edit_kiosk_announcement')
-        if (denied) return denied as any
-      }
-      await ensureArenaEntityAccess(supabase, 'arena_stations', stationId, companyScope.allowedCompanyIds)
-      const validBgTypes = ['color', 'gradient', 'image', 'video']
-      const update: any = {}
-      if (kiosk_bg_type !== undefined && validBgTypes.includes(kiosk_bg_type)) update.kiosk_bg_type = kiosk_bg_type
-      if (kiosk_bg_value !== undefined) update.kiosk_bg_value = String(kiosk_bg_value || '').trim()
-      if (kiosk_accent !== undefined) update.kiosk_accent = String(kiosk_accent || '').trim()
-      if (kiosk_logo_url !== undefined) update.kiosk_logo_url = String(kiosk_logo_url || '').trim() || null
-      if (kiosk_announcement !== undefined) update.kiosk_announcement = String(kiosk_announcement || '').trim() || null
       const { data, error } = await supabase.from('arena_stations').update(update).eq('id', stationId).select().single()
       if (error) throw error
       return json({ ok: true, data })
@@ -721,50 +680,6 @@ export async function POST(request: Request) {
       return json({ ok: true, count: rows.length })
     }
 
-    // ─── CLIENT BALANCE TOP-UP ───────────────────────────────────────
-    if (body.action === 'topUpClientBalance') {
-      const { phone, amount } = body
-      if (!phone?.trim()) return json({ error: 'phone required' }, 400)
-      const amt = Number(amount || 0)
-      if (!Number.isFinite(amt) || amt <= 0) return json({ error: 'amount must be positive' }, 400)
-
-      const q = phone.trim()
-      // Изоляция: ищем/пополняем баланс только клиентов своих компаний.
-      let findQuery = supabase
-        .from('customers')
-        .select('id, name, phone, card_number, kiosk_balance')
-        .or(`phone.eq.${sanitizeOrFilterValue(q)},card_number.eq.${sanitizeOrFilterValue(q)}`)
-      if (companyScope.allowedCompanyIds) findQuery = findQuery.in('company_id', companyScope.allowedCompanyIds)
-      const { data: customer, error: findErr } = await findQuery.maybeSingle()
-
-      if (findErr) throw findErr
-      if (!customer) return json({ error: 'client-not-found' }, 404)
-
-      const newBalance = Number(customer.kiosk_balance || 0) + amt
-      const { error: updErr } = await supabase
-        .from('customers')
-        .update({ kiosk_balance: newBalance })
-        .eq('id', customer.id)
-      if (updErr) throw updErr
-
-      return json({ ok: true, customerId: customer.id, name: customer.name, newBalance })
-    }
-
-    // ─── CLIENT SEARCH ───────────────────────────────────────────────
-    if (body.action === 'searchClient') {
-      const { query: q } = body
-      if (!q?.trim()) return json({ error: 'query required' }, 400)
-      // Изоляция: поиск клиентов только в своих компаниях.
-      let searchQuery = supabase
-        .from('customers')
-        .select('id, name, phone, card_number, kiosk_balance')
-        .or(`phone.ilike.%${sanitizeOrFilterValue(q)}%,card_number.ilike.%${sanitizeOrFilterValue(q)}%,name.ilike.%${sanitizeOrFilterValue(q)}%`)
-      if (companyScope.allowedCompanyIds) searchQuery = searchQuery.in('company_id', companyScope.allowedCompanyIds)
-      const { data, error } = await searchQuery.limit(10)
-      if (error) throw error
-      return json({ ok: true, data: data || [] })
-    }
-
     // ── Admin quick session start ──────────────────────────────────────────────
     if (body.action === 'adminStartSession') {
       const { stationId, tariffId, projectId: bProjectId, companyId: bCompanyId } = body as {
@@ -774,8 +689,8 @@ export async function POST(request: Request) {
 
       // Изоляция: раньше это была единственная ветка POST без проверок принадлежности.
       // Зная UUID станции, чужой staff стартовал платную сессию на чужой арене,
-      // вычитывал чужой тариф (name/price/duration) и слал start_session на чужой
-      // киоск. company_id из body проверен выше (bodyCompanyId → resolveCompanyScope).
+      // вычитывал чужой тариф (name/price/duration).
+      // company_id из body проверен выше (bodyCompanyId → resolveCompanyScope).
       await ensureArenaEntityAccess(supabase, 'arena_stations', stationId, companyScope.allowedCompanyIds)
       await ensureArenaEntityAccess(supabase, 'arena_tariffs', tariffId, companyScope.allowedCompanyIds)
       await ensureProjectAccess(supabase, String(bProjectId), companyScope.allowedCompanyIds)
@@ -820,12 +735,6 @@ export async function POST(request: Request) {
         .single()
       if (sessErr) throw sessErr
 
-      void broadcastKioskCommand(stationId, {
-        type: 'start_session',
-        durationSec: durationMin * 60,
-        tariffName: String(tariff.name || 'Тариф'),
-      })
-
       return json({ ok: true, sessionId: sess.id, endsAt: endsAt.toISOString() })
     }
 
@@ -835,8 +744,7 @@ export async function POST(request: Request) {
       if (!stationId) return json({ error: 'stationId required' }, 400)
 
       // Изоляция: сессия искалась по station_id без проверки чья это станция —
-      // можно было погасить активную сессию чужого тенанта и отправить
-      // end_session на его киоск.
+      // можно было погасить активную сессию чужого тенанта.
       await ensureArenaEntityAccess(supabase, 'arena_stations', stationId, companyScope.allowedCompanyIds)
 
       const now = new Date().toISOString()
@@ -853,37 +761,6 @@ export async function POST(request: Request) {
         .update({ status: 'completed', ended_at: now })
         .eq('id', sess.id)
 
-      void broadcastKioskCommand(stationId, { type: 'end_session' })
-
-      return json({ ok: true })
-    }
-
-    // ─── PROJECT PROVISIONING KEY ────────────────────────────────────
-    if (body.action === 'rotateProjectProvisioningKey') {
-      const { projectId } = body
-      if (!projectId) return json({ error: 'projectId required' }, 400)
-      await ensureProjectAccess(supabase, projectId, companyScope.allowedCompanyIds)
-      const newKey = randomBytes(12).toString('hex').toUpperCase()
-      const { error } = await supabase
-        .from('point_projects')
-        .update({ arena_provisioning_key: newKey })
-        .eq('id', projectId)
-      if (error) throw error
-      return json({ ok: true, provisioningKey: newKey })
-    }
-
-    // ─── PROJECT BRANDING ────────────────────────────────────────────
-    if (body.action === 'updateProjectBranding') {
-      const { projectId, arena_logo_url, arena_cover_url, arena_accent, arena_description } = body
-      if (!projectId) return json({ error: 'projectId required' }, 400)
-      await ensureProjectAccess(supabase, projectId, companyScope.allowedCompanyIds)
-      const update: Record<string, string | null> = {}
-      if (arena_logo_url !== undefined) update.arena_logo_url = arena_logo_url ? String(arena_logo_url).trim() : null
-      if (arena_cover_url !== undefined) update.arena_cover_url = arena_cover_url ? String(arena_cover_url).trim() : null
-      if (arena_accent !== undefined) update.arena_accent = arena_accent ? String(arena_accent).trim() : null
-      if (arena_description !== undefined) update.arena_description = arena_description ? String(arena_description).trim() : null
-      const { error } = await supabase.from('point_projects').update(update).eq('id', projectId)
-      if (error) throw error
       return json({ ok: true })
     }
 

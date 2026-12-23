@@ -28,7 +28,6 @@
 | Клиент | Как ходит | Что нужно при переезде |
 |---|---|---|
 | Касса (desktop/operator) | только Next API, адрес в настройках, по умолчанию `https://ordaops.kz` | ничего; apex отдаёт **308** (на 301 POST превратился бы в GET) |
-| Киоск (desktop/kiosk) | Next API + Realtime broadcast; адрес Supabase берёт с сервера (`/api/kiosk/rtconfig`) | ничего |
 | iOS (apple/) | только Next API (`www.ordaops.kz`) | ничего |
 | Мобилка Expo (mobile/) | не используется (в работе нативный iOS) | если оживёт — `eas.json` → `EXPO_PUBLIC_SUPABASE_URL=https://db.ordaops.kz` |
 
@@ -70,7 +69,7 @@ Cron запускает копию скрипта `/opt/orda/bin/deploy.sh` (е�
 3. **DNS** (пока ещё Vercel DNS, аккаунт padash00): ALIAS `@` и `*` → заменить на A `185.113.132.3`. `www` покрывается `*`.
 4. **Caddy:** `cp /opt/orda/caddy-staged/orda.caddy /opt/orda/caddy-staged/commrent.caddy /etc/caddy/sites/ && caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy`. Старый `commrent.caddy` лежит рядом как `commrent.caddy.orig`. Правка commrent только добавляет ветку `*.ordaops.kz` в общий catch-all и в `ask`.
 5. **Кроны:** `sh app/deploy/vps/install-crons.sh`, бэкап: `echo '30 21 * * * root sh /opt/orda/app/deploy/vps/backup.sh' > /etc/cron.d/orda-backup` (21:30 UTC = 02:30 Алматы).
-6. **Проверка:** вход в веб без перелогина, вход в iOS, продажа с кассы, команда на киоск, загрузка фото, письмо «сбросить пароль», `tail /var/log/orda-cron.log`.
+6. **Проверка:** вход в веб без перелогина, вход в iOS, продажа с кассы, загрузка фото, письмо «сбросить пароль», `tail /var/log/orda-cron.log`.
 7. **Vercel отключить от GitHub** (Settings → Git → Disconnect), чтобы пуши не выкатывались туда.
 
 **Откат** в первый час: DNS обратно на ALIAS Vercel, снять паузу проекта, включить кроны Vercel, удалить `/etc/cron.d/orda`. Записи, сделанные на сервере после переключения, придётся переносить руками.

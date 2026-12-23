@@ -46,7 +46,7 @@ const GROUP_STYLES: Record<string, { icon: any; tone: string; label: string }> =
   inventory: { icon: Boxes, tone: 'text-sky-600 dark:text-sky-400', label: 'Магазин — каталог, склад, приёмки, заявки' },
   shifts: { icon: CalendarClock, tone: 'text-cyan-600 dark:text-cyan-400', label: 'Смены — расписание и отчёты по дням' },
   staff: { icon: Users, tone: 'text-violet-600 dark:text-violet-400', label: 'Команда — операторы, сотрудники, зарплата, HR' },
-  points: { icon: MonitorSmartphone, tone: 'text-blue-600 dark:text-blue-400', label: 'Точки — устройства, киоски, станции' },
+  points: { icon: MonitorSmartphone, tone: 'text-blue-600 dark:text-blue-400', label: 'Точки — устройства, станции' },
   pos: { icon: ShoppingCart, tone: 'text-amber-600 dark:text-amber-400', label: 'POS и клиенты — чеки, возвраты, лояльность' },
   operations: { icon: FolderKanban, tone: 'text-rose-600 dark:text-rose-400', label: 'Операционная — задачи, инциденты, KPI, цели' },
   system: { icon: Cog, tone: 'text-slate-600 dark:text-slate-300', label: 'Системные настройки — доступ, телеграм, журнал' },

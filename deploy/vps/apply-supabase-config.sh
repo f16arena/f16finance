@@ -33,7 +33,7 @@ want = {
         "https://f16finance.vercel.app/*", "http://localhost:3000/*",
     ]),
     # Ключи облака (подписаны тем же JWT_SECRET): шлюз envoy сверяет apikey с ними буква в букву,
-    # а веб, киоск (rtconfig) и Realtime-рассылка ходят именно с облачными.
+    # а веб и Realtime-рассылка ходят именно с облачными.
     "ANON_KEY": web["NEXT_PUBLIC_SUPABASE_ANON_KEY"],
     "SERVICE_ROLE_KEY": web["SUPABASE_SERVICE_ROLE_KEY"],
     "ENABLE_PHONE_SIGNUP": "false",

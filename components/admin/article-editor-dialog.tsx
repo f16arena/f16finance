@@ -25,9 +25,8 @@ const AUDIENCE_OPTIONS = [
   { value: 'cashier', label: 'Кассир' },
   { value: 'manager', label: 'Менеджер' },
   { value: 'owner', label: 'Owner' },
-  { value: 'client', label: 'Клиент (киоск)' },
+  { value: 'client', label: 'Клиент' },
   { value: 'public', label: 'Публично' },
-  { value: 'kiosk', label: 'Киоск' },
 ] as const
 
 type Props = {

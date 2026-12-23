@@ -156,13 +156,6 @@ export const HELP_IMAGE_SLOTS: HelpImageSlot[] = [
     hint: 'Вкладка «Профиль» с разделами «Правила и FAQ», «Мои смены», «Мои задачи», «Мои долги».',
     caption: 'Профиль: смены, задачи, долги и правила',
   },
-  {
-    slot: 'kiosk-welcome',
-    section: '6. Киоск самообслуживания',
-    title: 'Экран киоска',
-    hint: 'Стартовый экран киоска, каким его видит клиент.',
-    caption: 'Киоск самообслуживания: стартовый экран',
-  },
 ]
 
 export const HELP_IMAGE_SLOT_KEYS = HELP_IMAGE_SLOTS.map((s) => s.slot)

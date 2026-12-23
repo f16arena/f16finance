@@ -9,7 +9,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   Plus, Pencil, Trash2, Save, X, Monitor, Clock, Banknote,
   BarChart3, Loader2, CheckCircle2, ChevronDown, ChevronRight,
-  RefreshCw, TrendingUp, Search, Download, Paintbrush, Gamepad2, Layers, LayoutGrid,
+  RefreshCw, TrendingUp, Search, Download, Gamepad2, Layers, LayoutGrid,
 } from 'lucide-react'
 import { ArenaLiveTab } from '@/components/arena/live/arena-live-tab'
 import { ArenaBookingsTab } from '@/components/arena/bookings/arena-bookings-tab'
@@ -67,16 +67,9 @@ type Station = {
   id: string; zone_id: string | null; name: string; order_index: number; is_active: boolean
   station_code: string | null
   device_ip: string | null; device_mac: string | null
-  last_heartbeat_at: string | null
-  kiosk_status: string | null
   active_session_id: string | null
   active_session_ends_at: string | null
   grid_x: number | null; grid_y: number | null
-  kiosk_bg_type: string | null
-  kiosk_bg_value: string | null
-  kiosk_accent: string | null
-  kiosk_logo_url: string | null
-  kiosk_announcement: string | null
 }
 type GameCatalog = {
   id: string
@@ -195,17 +188,10 @@ function arenaRowToStation(row: Record<string, unknown>): Station {
     is_active: Boolean(row.is_active),
     device_ip: row.device_ip != null && String(row.device_ip).trim() ? String(row.device_ip).trim() : null,
     device_mac: row.device_mac != null && String(row.device_mac).trim() ? String(row.device_mac).trim() : null,
-    last_heartbeat_at: row.last_heartbeat_at != null ? String(row.last_heartbeat_at) : null,
-    kiosk_status: row.kiosk_status != null ? String(row.kiosk_status) : null,
     active_session_id: row.active_session_id != null ? String(row.active_session_id) : null,
     active_session_ends_at: row.active_session_ends_at != null ? String(row.active_session_ends_at) : null,
     grid_x: row.grid_x != null ? Number(row.grid_x) : null,
     grid_y: row.grid_y != null ? Number(row.grid_y) : null,
-    kiosk_bg_type: row.kiosk_bg_type != null ? String(row.kiosk_bg_type) : null,
-    kiosk_bg_value: row.kiosk_bg_value != null ? String(row.kiosk_bg_value) : null,
-    kiosk_accent: row.kiosk_accent != null ? String(row.kiosk_accent) : null,
-    kiosk_logo_url: row.kiosk_logo_url != null ? String(row.kiosk_logo_url) : null,
-    kiosk_announcement: row.kiosk_announcement != null ? String(row.kiosk_announcement) : null,
   }
 }
 
@@ -334,15 +320,8 @@ function decoEmoji(type: string) {
   return DECORATION_TYPES.find(d => d.type === type)?.emoji ?? '❓'
 }
 
-const KIOSK_ONLINE_WINDOW_MS = 45_000
-
-function kioskStationPresence(station: Station) {
-  const hb = station.last_heartbeat_at ? new Date(station.last_heartbeat_at).getTime() : NaN
-  const online = Number.isFinite(hb) && Date.now() - hb <= KIOSK_ONLINE_WINDOW_MS
-  const ks = String(station.kiosk_status || '').toLowerCase()
-  const inGame = online && ks === 'in_game'
-  const busy = Boolean(station.active_session_id) || inGame
-  return { online, busy, inGame, lastHeartbeatAt: station.last_heartbeat_at }
+function isStationBusy(station: Station) {
+  return Boolean(station.active_session_id)
 }
 
 interface MapEditorProps {
@@ -790,12 +769,11 @@ function MapEditor({ projectId, companyId, zones, stations, decorations, cellSiz
           {stationsOnMap.map(station => {
             const x = station.grid_x!
             const y = station.grid_y!
-            const presence = kioskStationPresence(station)
-            const dotColor = presence.busy ? '#ef4444' : presence.online ? '#22c55e' : '#9ca3af'
-            const borderColor = presence.busy ? 'rgba(239,68,68,0.85)' : presence.online ? 'rgba(34,197,94,0.75)' : 'rgba(156,163,175,0.55)'
-            const bgColor = presence.busy ? 'rgba(239,68,68,0.12)' : presence.online ? 'rgba(34,197,94,0.12)' : 'rgba(156,163,175,0.12)'
-            const hbLabel = presence.lastHeartbeatAt ? new Date(presence.lastHeartbeatAt).toLocaleString('ru-RU') : 'нет heartbeat'
-            const title = `${station.name}\n${presence.busy ? 'Занято (сессия/игра)' : presence.online ? 'Онлайн' : 'Офлайн'}\nheartbeat: ${hbLabel}`
+            const busy = isStationBusy(station)
+            const dotColor = busy ? '#ef4444' : '#22c55e'
+            const borderColor = busy ? 'rgba(239,68,68,0.85)' : 'rgba(34,197,94,0.75)'
+            const bgColor = busy ? 'rgba(239,68,68,0.12)' : 'rgba(34,197,94,0.12)'
+            const title = `${station.name}\n${busy ? 'Занято' : 'Свободно'}`
             return (
               <div
                 key={station.id}
@@ -1020,8 +998,8 @@ function MapEditor({ projectId, companyId, zones, stations, decorations, cellSiz
  * меню (/arena/hall, /arena/bookings, …), а точка выбирается переключателем и
  * запоминается в браузере.
  */
-export type ArenaSection = 'hall' | 'bookings' | 'stations' | 'map' | 'games' | 'analytics' | 'kiosk'
-type ArenaTab = 'hall' | 'manage' | 'map' | 'analytics' | 'catalog' | 'settings' | 'bookings'
+export type ArenaSection = 'hall' | 'bookings' | 'stations' | 'map' | 'games' | 'analytics'
+type ArenaTab = 'hall' | 'manage' | 'map' | 'analytics' | 'catalog' | 'bookings'
 
 const SECTION_TAB: Record<ArenaSection, ArenaTab> = {
   hall: 'hall',
@@ -1030,17 +1008,15 @@ const SECTION_TAB: Record<ArenaSection, ArenaTab> = {
   map: 'map',
   games: 'catalog',
   analytics: 'analytics',
-  kiosk: 'settings',
 }
 
 const SECTION_TITLE: Record<ArenaSection, { title: string; description: string }> = {
-  hall: { title: 'Игровой зал', description: 'Кто где сидит, запуск и остановка сессий, пополнение баланса' },
+  hall: { title: 'Игровой зал', description: 'Кто где сидит, запуск и остановка сессий' },
   bookings: { title: 'Брони станций', description: 'Брони, которые заводят операторы, по дням' },
   stations: { title: 'Станции и тарифы', description: 'Зоны, станции, тарифы и характеристики железа' },
   map: { title: 'Карта зала', description: 'Расстановка станций и занятость на карте' },
   games: { title: 'Каталог игр', description: 'Игры, приложения и пути запуска на станциях' },
   analytics: { title: 'Аналитика зала', description: 'Выручка, сессии и загрузка по часам' },
-  kiosk: { title: 'Киоск и брендинг', description: 'Оформление киоска, логотип и ключ подключения станций' },
 }
 
 const ARENA_COMPANY_KEY = 'arena.companyId'
@@ -1134,13 +1110,6 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
   const [stationEditIp, setStationEditIp] = useState('')
   const [stationEditMac, setStationEditMac] = useState('')
 
-  const [kioskThemeStationId, setKioskThemeStationId] = useState<string | null>(null)
-  const [kioskBgType, setKioskBgType] = useState<'color' | 'gradient' | 'image' | 'video'>('color')
-  const [kioskBgValue, setKioskBgValue] = useState('')
-  const [kioskAccent, setKioskAccent] = useState('')
-  const [kioskLogoUrl, setKioskLogoUrl] = useState('')
-  const [kioskAnnouncement, setKioskAnnouncement] = useState('')
-
   const [newTariff, setNewTariff] = useState(() => ({ ...EMPTY_NEW_TARIFF }))
   const [editingTariff, setEditingTariff] = useState<Tariff | null>(null)
   const [newGameTitle, setNewGameTitle] = useState('')
@@ -1155,27 +1124,10 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
   const [bindExePath, setBindExePath] = useState('')
   const [bindArgs, setBindArgs] = useState('')
 
-  const [balanceQuery, setBalanceQuery] = useState('')
-  const [balanceResults, setBalanceResults] = useState<{ id: string; name: string; phone: string; card_number: string | null; kiosk_balance: number }[]>([])
-  const [balanceSearching, setBalanceSearching] = useState(false)
-  const [balanceAmount, setBalanceAmount] = useState('')
-  const [balanceTargetId, setBalanceTargetId] = useState<string | null>(null)
-  const [showBalancePanel, setShowBalancePanel] = useState(false)
-
   // Quick session start/stop
   const [quickStartStationId, setQuickStartStationId] = useState<string | null>(null)
   const [quickTariffId, setQuickTariffId] = useState('')
   const [quickStartSaving, setQuickStartSaving] = useState(false)
-
-  // Project branding + provisioning (settings tab)
-  const [brandingLogoUrl, setBrandingLogoUrl] = useState('')
-  const [brandingCoverUrl, setBrandingCoverUrl] = useState('')
-  const [brandingAccent, setBrandingAccent] = useState('')
-  const [brandingDescription, setBrandingDescription] = useState('')
-  const [brandingSaving, setBrandingSaving] = useState(false)
-  const [provisioningKey, setProvisioningKey] = useState('')
-  const [provisioningKeyVisible, setProvisioningKeyVisible] = useState(false)
-  const [provisioningKeyRotating, setProvisioningKeyRotating] = useState(false)
 
   // Bulk zone assignment state (catalog tab)
   const [bulkZoneId, setBulkZoneId] = useState('')
@@ -1214,11 +1166,6 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
       const data = await res.json()
       if (!data.ok) throw new Error(data.error)
       setProjectName(data.data.project?.name || '')
-      setBrandingLogoUrl(data.data.project?.arena_logo_url || '')
-      setBrandingCoverUrl(data.data.project?.arena_cover_url || '')
-      setBrandingAccent(data.data.project?.arena_accent || '')
-      setBrandingDescription(data.data.project?.arena_description || '')
-      setProvisioningKey(data.data.project?.arena_provisioning_key || '')
       setZones(
         Array.isArray(data.data.zones)
           ? (data.data.zones as Record<string, unknown>[]).map(arenaRowToZone)
@@ -1524,72 +1471,6 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
     } catch (e: any) { showFlash('err', e.message) } finally { setSaving(false) }
   }
 
-  function openKioskTheme(st: Station & Record<string, any>) {
-    setKioskThemeStationId(st.id)
-    setKioskBgType((st.kiosk_bg_type as any) || 'color')
-    setKioskBgValue(st.kiosk_bg_value || '')
-    setKioskAccent(st.kiosk_accent || '')
-    setKioskLogoUrl(st.kiosk_logo_url || '')
-    setKioskAnnouncement(st.kiosk_announcement || '')
-  }
-
-  async function handleSaveKioskTheme(stationId: string) {
-    setSaving(true)
-    try {
-      const out = await apiPost({
-        action: 'updateStationKioskTheme',
-        stationId,
-        kiosk_bg_type: kioskBgType,
-        kiosk_bg_value: kioskBgValue,
-        kiosk_accent: kioskAccent,
-        kiosk_logo_url: kioskLogoUrl,
-        kiosk_announcement: kioskAnnouncement,
-      })
-      if (!out.data || typeof out.data !== 'object') throw new Error('Нет данных')
-      const raw = out.data as Record<string, unknown>
-      setStations(prev => prev.map(x => x.id === stationId ? {
-        ...x,
-        ...(raw.kiosk_bg_type !== undefined ? { kiosk_bg_type: raw.kiosk_bg_type } as any : {}),
-        ...(raw.kiosk_bg_value !== undefined ? { kiosk_bg_value: raw.kiosk_bg_value } as any : {}),
-        ...(raw.kiosk_accent !== undefined ? { kiosk_accent: raw.kiosk_accent } as any : {}),
-        ...(raw.kiosk_logo_url !== undefined ? { kiosk_logo_url: raw.kiosk_logo_url } as any : {}),
-        ...(raw.kiosk_announcement !== undefined ? { kiosk_announcement: raw.kiosk_announcement } as any : {}),
-      } : x))
-      setKioskThemeStationId(null)
-      showFlash('ok', 'Тема киоска сохранена')
-    } catch (e: any) { showFlash('err', e.message) } finally { setSaving(false) }
-  }
-
-  async function handleRotateProjectProvisioningKey() {
-    if (!confirm('Сгенерировать новый ключ активации? Старый ключ перестанет работать — все новые установки киоска нужно будет производить с новым ключом.')) return
-    setProvisioningKeyRotating(true)
-    try {
-      const out = await apiPost({ action: 'rotateProjectProvisioningKey', projectId })
-      const key = String((out as any)?.provisioningKey || '')
-      if (key) {
-        setProvisioningKey(key)
-        setProvisioningKeyVisible(true)
-        await navigator.clipboard?.writeText(key).catch(() => null)
-        showFlash('ok', 'Новый ключ активации сгенерирован и скопирован')
-      }
-    } catch (e: any) { showFlash('err', e.message) } finally { setProvisioningKeyRotating(false) }
-  }
-
-  async function handleSaveBranding() {
-    setBrandingSaving(true)
-    try {
-      await apiPost({
-        action: 'updateProjectBranding',
-        projectId,
-        arena_logo_url: brandingLogoUrl.trim() || null,
-        arena_cover_url: brandingCoverUrl.trim() || null,
-        arena_accent: brandingAccent.trim() || null,
-        arena_description: brandingDescription.trim() || null,
-      })
-      showFlash('ok', 'Настройки страницы сохранены')
-    } catch (e: any) { showFlash('err', e.message) } finally { setBrandingSaving(false) }
-  }
-
   async function handleDeleteStation(stationId: string) {
     const st = stations.find(s => s.id === stationId)
     const label = st?.name ?? 'станцию'
@@ -1663,29 +1544,6 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
       await apiPost({ action: 'deleteGameCatalog', gameCatalogId: gameId })
       setGamesCatalog(prev => prev.filter(x => x.id !== gameId))
       showFlash('ok', 'Игра удалена')
-    } catch (e: any) { showFlash('err', e.message) } finally { setSaving(false) }
-  }
-
-  async function handleSearchClient() {
-    if (!balanceQuery.trim()) return
-    setBalanceSearching(true)
-    try {
-      const out = await apiPost({ action: 'searchClient', query: balanceQuery, companyId })
-      setBalanceResults(Array.isArray(out.data) ? out.data : [])
-    } catch (e: any) { showFlash('err', e.message) } finally { setBalanceSearching(false) }
-  }
-
-  async function handleTopUp() {
-    const target = balanceResults.find(r => r.id === balanceTargetId)
-    const amt = Number(balanceAmount)
-    if (!target || !amt || amt <= 0) return
-    setSaving(true)
-    try {
-      const out = await apiPost({ action: 'topUpClientBalance', phone: target.phone || target.card_number, amount: amt, companyId })
-      const newBal = (out as any).newBalance
-      setBalanceResults(prev => prev.map(r => r.id === target.id ? { ...r, kiosk_balance: newBal } : r))
-      setBalanceAmount('')
-      showFlash('ok', `Баланс пополнен. Новый баланс: ${newBal} ₸`)
     } catch (e: any) { showFlash('err', e.message) } finally { setSaving(false) }
   }
 
@@ -2035,25 +1893,19 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
       <div className="space-y-4">
         {activeTab === 'hall' && (
           <div className="space-y-4">
-            {/* Живой обзор занятости — считаем по тем же presence-правилам, что и станции */}
+            {/* Живой обзор занятости — по активным сессиям */}
             {stations.length > 0 && (() => {
-              let busy = 0, online = 0
-              for (const s of stations) {
-                const p = kioskStationPresence(s)
-                if (p.busy) busy++
-                if (p.online) online++
-              }
+              const busy = stations.filter(isStationBusy).length
               const free = Math.max(0, stations.length - busy)
               const load = stations.length > 0 ? Math.round((busy / stations.length) * 100) : 0
               const kpis = [
                 { label: 'Станций', value: stations.length, tone: 'text-foreground', dot: 'bg-slate-400' },
                 { label: 'Занято', value: busy, tone: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
                 { label: 'Свободно', value: free, tone: 'text-emerald-600 dark:text-emerald-400', dot: 'bg-emerald-500' },
-                { label: 'Онлайн', value: online, tone: 'text-sky-600 dark:text-sky-400', dot: 'bg-sky-500' },
                 { label: 'Загрузка', value: `${load}%`, tone: 'text-foreground', dot: 'bg-violet-500' },
               ]
               return (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {kpis.map(k => (
                     <div key={k.label} className="rounded-xl border border-border bg-card px-4 py-3">
                       <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -2078,7 +1930,7 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
               [...zones.map(z => ({ id: z.id as string | null, name: z.name, color: z.color })), { id: null, name: 'Без зоны', color: null }].map(group => {
                 const groupStations = stations.filter(s => (s.zone_id || null) === group.id)
                 if (groupStations.length === 0) return null
-                const groupBusy = groupStations.reduce((n, s) => n + (kioskStationPresence(s).busy ? 1 : 0), 0)
+                const groupBusy = groupStations.reduce((n, s) => n + (isStationBusy(s) ? 1 : 0), 0)
                 return (
                   <div key={group.id || 'none'} className="overflow-hidden rounded-xl border border-border bg-card">
                     <div className="flex items-center gap-2 border-b border-border bg-surface-muted px-3 py-2">
@@ -2090,8 +1942,7 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                     </div>
                     <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
                       {groupStations.map(st => {
-                        const presence = kioskStationPresence(st)
-                        const busyNow = Boolean(st.active_session_id) || presence.busy
+                        const busyNow = isStationBusy(st)
                         return (
                           <div key={st.id} className={`rounded-lg border p-2.5 ${busyNow ? 'border-amber-500/40 bg-amber-500/[0.06]' : 'border-border'}`}>
                             <div className="flex items-center justify-between gap-2">
@@ -2099,7 +1950,7 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                                 <div className="flex items-center gap-2">
                                   <span
                                     className="inline-block h-2 w-2 shrink-0 rounded-full"
-                                    style={{ background: busyNow ? '#f59e0b' : presence.online ? '#22c55e' : '#94a3b8' }}
+                                    style={{ background: busyNow ? '#f59e0b' : '#22c55e' }}
                                     aria-hidden
                                   />
                                   <span className="truncate text-sm font-medium">{st.name}</span>
@@ -2109,9 +1960,7 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                                     ? st.active_session_ends_at
                                       ? `занята до ${new Date(st.active_session_ends_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
                                       : 'занята'
-                                    : presence.online
-                                      ? 'свободна'
-                                      : 'не в сети'}
+                                    : 'свободна'}
                                 </p>
                               </div>
                               <div className="flex shrink-0 items-center gap-1">
@@ -2375,7 +2224,7 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                         <>
                           <span className="truncate font-semibold text-sm">{zone.name}</span>
                           {zoneStations.length > 0 && (() => {
-                            const zb = zoneStations.reduce((n, s) => n + (kioskStationPresence(s).busy ? 1 : 0), 0)
+                            const zb = zoneStations.reduce((n, s) => n + (isStationBusy(s) ? 1 : 0), 0)
                             return (
                               <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${zb > 0 ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'}`}>
                                 {zb > 0 ? `занято ${zb}/${zoneStations.length}` : `свободно ${zoneStations.length}`}
@@ -2514,12 +2363,12 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2">
                                       {(() => {
-                                        const p = kioskStationPresence(st)
+                                        const busy = isStationBusy(st)
                                         return (
                                           <span
                                             className="inline-block h-2 w-2 shrink-0 rounded-full"
-                                            style={{ background: p.busy ? '#ef4444' : p.online ? '#22c55e' : '#6b7280' }}
-                                            title={p.busy ? 'Занято' : p.online ? 'Онлайн' : 'Офлайн'}
+                                            style={{ background: busy ? '#ef4444' : '#22c55e' }}
+                                            title={busy ? 'Занято' : 'Свободно'}
                                           />
                                         )
                                       })()}
@@ -2558,80 +2407,12 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
                                         <Monitor className="h-3 w-3" />
                                       </button>
                                     )}
-                                    {can('stations.edit_kiosk_background') && (
-                                      <button
-                                        type="button"
-                                        onClick={() => openKioskTheme(st as any)}
-                                        className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                                        title="Тема киоска"
-                                      >
-                                        <Paintbrush className="h-3 w-3" />
-                                      </button>
-                                    )}
                                     {can('stations.edit_station') && (
                                       <button type="button" onClick={() => startEditStation(st)} className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"><Pencil className="h-3 w-3" /></button>
                                     )}
                                     {can('stations.delete_station') && (
                                       <button type="button" onClick={() => handleDeleteStation(st.id)} className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"><Trash2 className="h-3 w-3" /></button>
                                     )}
-                                  </div>
-                                </div>
-                              )}
-                              {kioskThemeStationId === st.id && (
-                                <div className="mt-2 space-y-2 rounded-lg border border-violet-500/30 bg-violet-500/5 p-3">
-                                  <p className="text-xs font-medium text-violet-400">Тема киоска</p>
-                                  <div className="grid grid-cols-2 gap-2">
-                                    <select
-                                      value={kioskBgType}
-                                      onChange={(e) => setKioskBgType(e.target.value as any)}
-                                      className={uiInput}
-                                    >
-                                      <option value="color">Цвет фона</option>
-                                      <option value="gradient">Градиент</option>
-                                      <option value="image">Картинка (URL)</option>
-                                      <option value="video">Видео (URL)</option>
-                                    </select>
-                                    <input
-                                      value={kioskBgValue}
-                                      onChange={(e) => setKioskBgValue(e.target.value)}
-                                      placeholder={kioskBgType === 'color' ? '#07080a' : kioskBgType === 'gradient' ? 'linear-gradient(...)' : 'https://...'}
-                                      className={uiInput}
-                                    />
-                                    <input
-                                      value={kioskAccent}
-                                      onChange={(e) => setKioskAccent(e.target.value)}
-                                      placeholder="Акцент (#3b82f6)"
-                                      className={uiInput}
-                                    />
-                                    <input
-                                      value={kioskLogoUrl}
-                                      onChange={(e) => setKioskLogoUrl(e.target.value)}
-                                      placeholder="URL логотипа клуба"
-                                      className={uiInput}
-                                    />
-                                  </div>
-                                  <input
-                                    value={kioskAnnouncement}
-                                    onChange={(e) => setKioskAnnouncement(e.target.value)}
-                                    placeholder="Объявление (бегущая строка)"
-                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
-                                  />
-                                  <div className="flex gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleSaveKioskTheme(st.id)}
-                                      disabled={saving}
-                                      className={uiBtnPrimary}
-                                    >
-                                      Сохранить
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setKioskThemeStationId(null)}
-                                      className={uiBtnGhost}
-                                    >
-                                      Отмена
-                                    </button>
                                   </div>
                                 </div>
                               )}
@@ -2747,77 +2528,10 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
           </div>
         )}
 
-        {activeTab === 'hall' && can('stations.top_up_balance') && (
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Banknote className="h-4 w-4 text-emerald-400" /> Пополнение баланса клиента
-              </h3>
-              <button type="button" onClick={() => setShowBalancePanel(p => !p)} className="text-xs text-muted-foreground hover:text-foreground">
-                {showBalancePanel ? 'Свернуть' : 'Открыть'}
-              </button>
-            </div>
-            {showBalancePanel && (
-              <div className="space-y-3">
-                <div className="flex gap-2">
-                  <input
-                    value={balanceQuery}
-                    onChange={(e) => setBalanceQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && void handleSearchClient()}
-                    placeholder="Телефон, карта или имя клиента"
-                    className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                  />
-                  <button type="button" onClick={() => void handleSearchClient()} disabled={balanceSearching || !balanceQuery.trim()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-40 flex items-center gap-1.5">
-                    {balanceSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Найти
-                  </button>
-                </div>
-                {balanceResults.length > 0 && (
-                  <div className="space-y-1.5">
-                    {balanceResults.map((r) => (
-                      <div
-                        key={r.id}
-                        onClick={() => setBalanceTargetId(r.id)}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm cursor-pointer transition-colors ${balanceTargetId === r.id ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-border bg-surface-muted hover:bg-slate-100 dark:hover:bg-white/[0.08]'}`}
-                      >
-                        <div>
-                          <p className="font-medium">{r.name || '—'}</p>
-                          <p className="text-xs text-muted-foreground">{r.phone}{r.card_number ? ` · ${r.card_number}` : ''}</p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-semibold text-emerald-400">{r.kiosk_balance ?? 0} ₸</p>
-                          <p className="text-xs text-muted-foreground">баланс</p>
-                        </div>
-                      </div>
-                    ))}
-                    {balanceTargetId && (
-                      <div className="flex gap-2 mt-2">
-                        <input
-                          type="number"
-                          value={balanceAmount}
-                          onChange={(e) => setBalanceAmount(e.target.value)}
-                          placeholder="Сумма пополнения (₸)"
-                          min={1}
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                        />
-                        <button type="button" onClick={() => void handleTopUp()} disabled={saving || !balanceAmount || Number(balanceAmount) <= 0} className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm text-white font-medium disabled:opacity-40">
-                          Пополнить
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {balanceResults.length === 0 && balanceQuery && !balanceSearching && (
-                  <p className="text-sm text-muted-foreground">Клиент не найден</p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
         {/*
           Мониторинг — новый и пока экспериментальный контур. Он получает свои
           данные отдельным запросом и ничего не берёт из состояния этой
-          страницы: если он упадёт, карта, киоск, тарифы и управление
+          страницы: если он упадёт, карта, тарифы и управление
           продолжат работать.
         */}
         {/*
@@ -3226,291 +2940,6 @@ export function ArenaWorkspace({ section }: { section: ArenaSection }) {
           </div>
         )}
 
-        {activeTab === 'settings' && (
-          <div className="max-w-4xl space-y-6">
-            {/* Cover preview */}
-            {brandingCoverUrl && (
-              <div
-                className="relative h-32 w-full overflow-hidden rounded-2xl border border-border"
-                style={{ backgroundImage: `url(${brandingCoverUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
-              >
-                {brandingLogoUrl && (
-                  <img src={brandingLogoUrl} alt="logo" className="absolute left-4 bottom-4 h-12 w-12 rounded-xl object-contain bg-black/50 p-1" />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <p className="absolute bottom-4 left-20 text-sm font-semibold text-white drop-shadow">{projectName}</p>
-                {brandingDescription && (
-                  <p className="absolute bottom-2 left-20 text-[10px] text-white/70">{brandingDescription}</p>
-                )}
-              </div>
-            )}
-
-            <div className="rounded-xl border border-border bg-card p-5 space-y-4">
-              <h2 className="text-sm font-semibold">Оформление страницы</h2>
-
-              <div className="grid gap-3">
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Логотип (URL картинки)</span>
-                  <input
-                    value={brandingLogoUrl}
-                    onChange={e => setBrandingLogoUrl(e.target.value)}
-                    placeholder="https://example.com/logo.png"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Обложка / баннер (URL картинки)</span>
-                  <input
-                    value={brandingCoverUrl}
-                    onChange={e => setBrandingCoverUrl(e.target.value)}
-                    placeholder="https://example.com/cover.jpg"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Акцентный цвет (hex)</span>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={brandingAccent || '#3b82f6'}
-                      onChange={e => setBrandingAccent(e.target.value)}
-                      className="h-9 w-12 cursor-pointer rounded border border-border bg-background p-0.5"
-                    />
-                    <input
-                      value={brandingAccent}
-                      onChange={e => setBrandingAccent(e.target.value)}
-                      placeholder="#3b82f6"
-                      className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                    />
-                  </div>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Описание / tagline</span>
-                  <input
-                    value={brandingDescription}
-                    onChange={e => setBrandingDescription(e.target.value)}
-                    placeholder="Лучший игровой клуб в городе"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                  />
-                </label>
-              </div>
-
-              {can('stations.update_branding') && (
-                <button
-                  type="button"
-                  onClick={() => void handleSaveBranding()}
-                  disabled={brandingSaving}
-                  className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                >
-                  {brandingSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  Сохранить
-                </button>
-              )}
-            </div>
-
-            {/* ─── Kiosk Branding ─────────────────────────────────────────── */}
-            <div className="rounded-xl border border-border bg-card p-5 space-y-4">
-              <h2 className="text-sm font-semibold">Оформление киоска</h2>
-              <p className="text-xs text-muted-foreground -mt-2">Выберите станцию чтобы настроить внешний вид экрана приветствия и сессии.</p>
-
-              {/* Station selector */}
-              <div className="space-y-1">
-                <span className="text-xs text-muted-foreground">Станция</span>
-                <select
-                  value={kioskThemeStationId || ''}
-                  onChange={e => {
-                    const st = stations.find(s => s.id === e.target.value)
-                    if (st) openKioskTheme(st as any)
-                    else setKioskThemeStationId(null)
-                  }}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                >
-                  <option value="">— выберите станцию —</option>
-                  {stations.map(st => (
-                    <option key={st.id} value={st.id}>{st.name || st.station_code || st.id.slice(0, 8)}</option>
-                  ))}
-                </select>
-              </div>
-
-              {kioskThemeStationId && (() => {
-                // Live mini preview
-                const bgStyle: React.CSSProperties =
-                  kioskBgType === 'color' ? { background: kioskBgValue || '#07080a' }
-                  : kioskBgType === 'gradient' ? { background: kioskBgValue || 'linear-gradient(135deg,#07080a,#0f1520)' }
-                  : kioskBgType === 'image' ? { backgroundImage: `url(${kioskBgValue})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-                  : { background: '#07080a' }
-                const ac = kioskAccent || '#2563eb'
-                const selectedSt = stations.find(s => s.id === kioskThemeStationId)
-                return (
-                  <div className="space-y-4">
-                    {/* ── Preview ── */}
-                    <div className="relative h-44 rounded-xl overflow-hidden border border-border" style={bgStyle}>
-                      <div className="absolute inset-0 bg-black/20" />
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-                        {kioskLogoUrl && (
-                          <img src={kioskLogoUrl} alt="logo" className="h-10 object-contain drop-shadow-lg" />
-                        )}
-                        <p className="text-white font-bold text-base drop-shadow">{selectedSt?.name || 'Станция'}</p>
-                        {kioskAnnouncement && (
-                          <p className="text-white/60 text-xs max-w-[180px] text-center">{kioskAnnouncement}</p>
-                        )}
-                        <div className="flex gap-2 mt-1">
-                          <div className="px-4 py-1.5 rounded-lg text-white text-xs font-semibold" style={{ backgroundColor: ac }}>Войти</div>
-                          <div className="px-4 py-1.5 rounded-lg text-white/50 text-xs border border-white/20">Гость</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* ── Background ── */}
-                    <div className="space-y-2">
-                      <span className="text-xs text-muted-foreground">Тип фона</span>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {(['color', 'gradient', 'image', 'video'] as const).map(t => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setKioskBgType(t)}
-                            className={`rounded-lg px-2 py-1.5 text-xs font-medium border transition-colors ${kioskBgType === t ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface-muted text-muted-foreground hover:bg-surface-hover'}`}
-                          >
-                            {t === 'color' ? 'Цвет' : t === 'gradient' ? 'Градиент' : t === 'image' ? 'Картинка' : 'Видео'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-xs text-muted-foreground">
-                        {kioskBgType === 'color' ? 'Цвет фона' : kioskBgType === 'gradient' ? 'CSS-градиент' : kioskBgType === 'image' ? 'URL картинки' : 'URL видео (.mp4)'}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {kioskBgType === 'color' && (
-                          <input
-                            type="color"
-                            value={kioskBgValue || '#07080a'}
-                            onChange={e => setKioskBgValue(e.target.value)}
-                            className="h-9 w-12 cursor-pointer rounded border border-border bg-background p-0.5 shrink-0"
-                          />
-                        )}
-                        <input
-                          value={kioskBgValue}
-                          onChange={e => setKioskBgValue(e.target.value)}
-                          placeholder={
-                            kioskBgType === 'color' ? '#07080a'
-                            : kioskBgType === 'gradient' ? 'linear-gradient(135deg, #07080a 0%, #1a0a2e 100%)'
-                            : kioskBgType === 'image' ? 'https://example.com/bg.jpg'
-                            : 'https://example.com/bg.mp4'
-                          }
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                        />
-                      </div>
-                    </div>
-
-                    {/* ── Accent color ── */}
-                    <div className="space-y-1">
-                      <span className="text-xs text-muted-foreground">Акцентный цвет (кнопки, выделения)</span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={kioskAccent || '#2563eb'}
-                          onChange={e => setKioskAccent(e.target.value)}
-                          className="h-9 w-12 cursor-pointer rounded border border-border bg-background p-0.5 shrink-0"
-                        />
-                        <input
-                          value={kioskAccent}
-                          onChange={e => setKioskAccent(e.target.value)}
-                          placeholder="#2563eb"
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                        />
-                      </div>
-                    </div>
-
-                    {/* ── Logo ── */}
-                    <div className="space-y-1">
-                      <span className="text-xs text-muted-foreground">Логотип (URL картинки)</span>
-                      <input
-                        value={kioskLogoUrl}
-                        onChange={e => setKioskLogoUrl(e.target.value)}
-                        placeholder="https://example.com/logo.png"
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                      />
-                    </div>
-
-                    {/* ── Announcement ── */}
-                    <div className="space-y-1">
-                      <span className="text-xs text-muted-foreground">Объявление (бегущая строка на приветственном экране)</span>
-                      <input
-                        value={kioskAnnouncement}
-                        onChange={e => setKioskAnnouncement(e.target.value)}
-                        placeholder="Добро пожаловать! Акция: 2 часа по цене 1!"
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveKioskTheme(kioskThemeStationId)}
-                      disabled={saving}
-                      className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                    >
-                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                      Сохранить оформление
-                    </button>
-                  </div>
-                )
-              })()}
-            </div>
-
-            {/* Provisioning key block */}
-            {can('stations.rotate_provisioning_key') && (
-            <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-5 space-y-3">
-              <div>
-                <h2 className="text-sm font-semibold text-amber-400">Ключ активации киоска</h2>
-                <p className="text-xs text-muted-foreground mt-0.5">Вводится один раз при первой настройке kiosk-приложения на каждом ПК. Один ключ для всех станций проекта.</p>
-              </div>
-
-              {provisioningKey ? (
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono tracking-wider">
-                    {provisioningKeyVisible ? provisioningKey : '••••••••••••••••••••••••'}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => setProvisioningKeyVisible(v => !v)}
-                    className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                  >
-                    {provisioningKeyVisible ? 'Скрыть' : 'Показать'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(provisioningKey).catch(() => null)
-                      showFlash('ok', 'Ключ скопирован')
-                    }}
-                    className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                  >
-                    Копировать
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-amber-400/70">Ключ не задан. Сгенерируйте ключ, чтобы можно было зарегистрировать kiosk-клиент.</p>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void handleRotateProjectProvisioningKey()}
-                disabled={provisioningKeyRotating}
-                className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-400 hover:bg-amber-500/20 disabled:opacity-50"
-              >
-                {provisioningKeyRotating ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                {provisioningKey ? 'Сгенерировать новый ключ' : 'Сгенерировать ключ'}
-              </button>
-            </div>
-            )}
-          </div>
-        )}
       </div>
 
       <Dialog open={crudDialog !== null} onOpenChange={open => { if (!open) setCrudDialog(null) }}>

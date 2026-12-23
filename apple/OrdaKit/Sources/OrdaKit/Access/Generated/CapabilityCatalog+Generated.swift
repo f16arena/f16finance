@@ -647,6 +647,80 @@ extension CapabilityCatalog {
             ]
         ),
         CapabilityGroup(
+            id: "detailing",
+            label: "Детейлинг",
+            pages: [
+                CapabilityPage(
+                    id: "detailing-bookings",
+                    path: "/detailing",
+                    extraPaths: [],
+                    label: "Запись · неделя",
+                    capabilities: [
+                        Capability(id: "detailing-bookings.view", label: "Просмотр", description: nil, severity: .low, deps: []),
+                        Capability(id: "detailing-bookings.create", label: "Создание", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-bookings.edit", label: "Изменение", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-bookings.delete", label: "Удаление", description: nil, severity: .high, deps: []),
+                        Capability(id: "detailing-bookings.take_payment", label: "Принять оплату", description: nil, severity: .medium, deps: []),
+                    ]
+                ),
+                CapabilityPage(
+                    id: "detailing-clients",
+                    path: "/detailing/clients",
+                    extraPaths: [],
+                    label: "Клиенты и машины",
+                    capabilities: [
+                        Capability(id: "detailing-clients.view", label: "Просмотр", description: nil, severity: .low, deps: []),
+                        Capability(id: "detailing-clients.create", label: "Создание", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-clients.edit", label: "Изменение", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-clients.delete", label: "Удаление", description: nil, severity: .high, deps: []),
+                    ]
+                ),
+                CapabilityPage(
+                    id: "detailing-prices",
+                    path: "/detailing/prices",
+                    extraPaths: [],
+                    label: "Прайс и боксы",
+                    capabilities: [
+                        Capability(id: "detailing-prices.view", label: "Просмотр", description: nil, severity: .low, deps: []),
+                        Capability(id: "detailing-prices.create", label: "Создание", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-prices.edit", label: "Изменение", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-prices.delete", label: "Удаление", description: nil, severity: .high, deps: []),
+                    ]
+                ),
+                CapabilityPage(
+                    id: "detailing-my",
+                    path: "/detailing/my",
+                    extraPaths: [],
+                    label: "Мои машины (экран мастера)",
+                    capabilities: [
+                        Capability(id: "detailing-my.view", label: "Видеть свои машины и заработок", description: nil, severity: .low, deps: []),
+                    ]
+                ),
+                CapabilityPage(
+                    id: "detailing-money",
+                    path: "/detailing/money",
+                    extraPaths: [],
+                    label: "Деньги",
+                    capabilities: [
+                        Capability(id: "detailing-money.view", label: "Видеть, сколько заработали", description: nil, severity: .medium, deps: []),
+                    ]
+                ),
+                CapabilityPage(
+                    id: "detailing-masters",
+                    path: "/detailing/masters",
+                    extraPaths: [],
+                    label: "Мастера",
+                    capabilities: [
+                        Capability(id: "detailing-masters.view", label: "Просмотр", description: nil, severity: .low, deps: []),
+                        Capability(id: "detailing-masters.create", label: "Создание", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-masters.edit", label: "Изменение", description: nil, severity: .medium, deps: []),
+                        Capability(id: "detailing-masters.delete", label: "Удаление", description: nil, severity: .high, deps: []),
+                        Capability(id: "detailing-masters.pay", label: "Выплатить мастеру", description: nil, severity: .high, deps: []),
+                    ]
+                ),
+            ]
+        ),
+        CapabilityGroup(
             id: "points",
             label: "Точки и оборудование",
             pages: [
@@ -676,7 +750,6 @@ extension CapabilityCatalog {
                         Capability(id: "stations.create_station", label: "Создать станцию", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.edit_station", label: "Изменить станцию", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.delete_station", label: "Удалить станцию", description: nil, severity: .high, deps: []),
-                        Capability(id: "stations.edit_theme", label: "Изменить тему оформления", description: nil, severity: .low, deps: []),
                         Capability(id: "stations.create_zone", label: "Создать зону", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.edit_zone", label: "Изменить зону", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.delete_zone", label: "Удалить зону", description: nil, severity: .high, deps: []),
@@ -693,15 +766,10 @@ extension CapabilityCatalog {
                         Capability(id: "stations.create_tariff", label: "Создать тариф", description: nil, severity: .high, deps: []),
                         Capability(id: "stations.edit_tariff", label: "Изменить тариф", description: nil, severity: .high, deps: []),
                         Capability(id: "stations.delete_tariff", label: "Удалить тариф", description: nil, severity: .high, deps: []),
-                        Capability(id: "stations.top_up_balance", label: "Пополнить баланс", description: nil, severity: .high, deps: []),
                         Capability(id: "stations.admin_start_session", label: "Принудительно начать сессию", description: nil, severity: .high, deps: []),
                         Capability(id: "stations.admin_end_session", label: "Принудительно завершить сессию", description: nil, severity: .high, deps: []),
-                        Capability(id: "stations.rotate_provisioning_key", label: "Сбросить provisioning-ключ", description: nil, severity: .high, deps: []),
-                        Capability(id: "stations.update_branding", label: "Изменить брендинг", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.update_map_layout", label: "Изменить карту/раскладку", description: nil, severity: .medium, deps: []),
                         Capability(id: "stations.get_analytics", label: "Просмотр аналитики проекта", description: nil, severity: .low, deps: []),
-                        Capability(id: "stations.edit_kiosk_background", label: "Изменить фон киоска", description: nil, severity: .low, deps: []),
-                        Capability(id: "stations.edit_kiosk_announcement", label: "Редактировать объявление киоска", description: nil, severity: .low, deps: []),
                         Capability(id: "stations.export_analytics", label: "Экспорт аналитики проекта", description: nil, severity: .low, deps: []),
                     ]
                 ),
@@ -930,7 +998,7 @@ extension CapabilityCatalog {
                 CapabilityPage(
                     id: "settings",
                     path: "/settings",
-                    extraPaths: [],
+                    extraPaths: ["/settings/new-point"],
                     label: "Общие настройки",
                     capabilities: [
                         Capability(id: "settings.view", label: "Просмотр настроек", description: nil, severity: .low, deps: []),

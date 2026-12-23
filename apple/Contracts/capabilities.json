@@ -1,9 +1,9 @@
 {
   "version": 1,
   "summary": {
-    "groups": 9,
-    "pages": 86,
-    "capabilities": 405
+    "groups": 10,
+    "pages": 92,
+    "capabilities": 419
   },
   "groups": [
     {
@@ -2033,6 +2033,200 @@
       ]
     },
     {
+      "id": "detailing",
+      "label": "Детейлинг",
+      "pages": [
+        {
+          "id": "detailing-bookings",
+          "path": "/detailing",
+          "extraPaths": [],
+          "label": "Запись · неделя",
+          "capabilities": [
+            {
+              "id": "detailing-bookings.view",
+              "label": "Просмотр",
+              "description": null,
+              "severity": "low",
+              "deps": []
+            },
+            {
+              "id": "detailing-bookings.create",
+              "label": "Создание",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-bookings.edit",
+              "label": "Изменение",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-bookings.delete",
+              "label": "Удаление",
+              "description": null,
+              "severity": "high",
+              "deps": []
+            },
+            {
+              "id": "detailing-bookings.take_payment",
+              "label": "Принять оплату",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            }
+          ]
+        },
+        {
+          "id": "detailing-clients",
+          "path": "/detailing/clients",
+          "extraPaths": [],
+          "label": "Клиенты и машины",
+          "capabilities": [
+            {
+              "id": "detailing-clients.view",
+              "label": "Просмотр",
+              "description": null,
+              "severity": "low",
+              "deps": []
+            },
+            {
+              "id": "detailing-clients.create",
+              "label": "Создание",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-clients.edit",
+              "label": "Изменение",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-clients.delete",
+              "label": "Удаление",
+              "description": null,
+              "severity": "high",
+              "deps": []
+            }
+          ]
+        },
+        {
+          "id": "detailing-prices",
+          "path": "/detailing/prices",
+          "extraPaths": [],
+          "label": "Прайс и боксы",
+          "capabilities": [
+            {
+              "id": "detailing-prices.view",
+              "label": "Просмотр",
+              "description": null,
+              "severity": "low",
+              "deps": []
+            },
+            {
+              "id": "detailing-prices.create",
+              "label": "Создание",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-prices.edit",
+              "label": "Изменение",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-prices.delete",
+              "label": "Удаление",
+              "description": null,
+              "severity": "high",
+              "deps": []
+            }
+          ]
+        },
+        {
+          "id": "detailing-my",
+          "path": "/detailing/my",
+          "extraPaths": [],
+          "label": "Мои машины (экран мастера)",
+          "capabilities": [
+            {
+              "id": "detailing-my.view",
+              "label": "Видеть свои машины и заработок",
+              "description": null,
+              "severity": "low",
+              "deps": []
+            }
+          ]
+        },
+        {
+          "id": "detailing-money",
+          "path": "/detailing/money",
+          "extraPaths": [],
+          "label": "Деньги",
+          "capabilities": [
+            {
+              "id": "detailing-money.view",
+              "label": "Видеть, сколько заработали",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            }
+          ]
+        },
+        {
+          "id": "detailing-masters",
+          "path": "/detailing/masters",
+          "extraPaths": [],
+          "label": "Мастера",
+          "capabilities": [
+            {
+              "id": "detailing-masters.view",
+              "label": "Просмотр",
+              "description": null,
+              "severity": "low",
+              "deps": []
+            },
+            {
+              "id": "detailing-masters.create",
+              "label": "Создание",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-masters.edit",
+              "label": "Изменение",
+              "description": null,
+              "severity": "medium",
+              "deps": []
+            },
+            {
+              "id": "detailing-masters.delete",
+              "label": "Удаление",
+              "description": null,
+              "severity": "high",
+              "deps": []
+            },
+            {
+              "id": "detailing-masters.pay",
+              "label": "Выплатить мастеру",
+              "description": null,
+              "severity": "high",
+              "deps": []
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "points",
       "label": "Точки и оборудование",
       "pages": [
@@ -2132,13 +2326,6 @@
               "label": "Удалить станцию",
               "description": null,
               "severity": "high",
-              "deps": []
-            },
-            {
-              "id": "stations.edit_theme",
-              "label": "Изменить тему оформления",
-              "description": null,
-              "severity": "low",
               "deps": []
             },
             {
@@ -2254,13 +2441,6 @@
               "deps": []
             },
             {
-              "id": "stations.top_up_balance",
-              "label": "Пополнить баланс",
-              "description": null,
-              "severity": "high",
-              "deps": []
-            },
-            {
               "id": "stations.admin_start_session",
               "label": "Принудительно начать сессию",
               "description": null,
@@ -2275,20 +2455,6 @@
               "deps": []
             },
             {
-              "id": "stations.rotate_provisioning_key",
-              "label": "Сбросить provisioning-ключ",
-              "description": null,
-              "severity": "high",
-              "deps": []
-            },
-            {
-              "id": "stations.update_branding",
-              "label": "Изменить брендинг",
-              "description": null,
-              "severity": "medium",
-              "deps": []
-            },
-            {
               "id": "stations.update_map_layout",
               "label": "Изменить карту/раскладку",
               "description": null,
@@ -2298,20 +2464,6 @@
             {
               "id": "stations.get_analytics",
               "label": "Просмотр аналитики проекта",
-              "description": null,
-              "severity": "low",
-              "deps": []
-            },
-            {
-              "id": "stations.edit_kiosk_background",
-              "label": "Изменить фон киоска",
-              "description": null,
-              "severity": "low",
-              "deps": []
-            },
-            {
-              "id": "stations.edit_kiosk_announcement",
-              "label": "Редактировать объявление киоска",
               "description": null,
               "severity": "low",
               "deps": []
@@ -2968,7 +3120,9 @@
         {
           "id": "settings",
           "path": "/settings",
-          "extraPaths": [],
+          "extraPaths": [
+            "/settings/new-point"
+          ],
           "label": "Общие настройки",
           "capabilities": [
             {

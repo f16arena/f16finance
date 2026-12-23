@@ -13,7 +13,6 @@ const TAB_TO_SECTION: Record<string, string> = {
   map: 'map',
   catalog: 'games',
   analytics: 'analytics',
-  settings: 'kiosk',
 }
 
 export default async function LegacyStationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

@@ -11,7 +11,6 @@ import { escapeTelegramHtml } from '@/lib/telegram/message-kit'
 import { sendTelegramMessage } from '@/lib/telegram/send'
 import { requirePointPermission } from '@/lib/server/point-permission-check'
 import { BIG_DISCOUNT_PERCENT } from '@/lib/core/point-permissions'
-import { broadcastKioskCommand } from '@/lib/server/kiosk-broadcast'
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status })
@@ -336,8 +335,7 @@ export async function POST(request: Request) {
         .eq('point_project_id', projectId)
         .maybeSingle()
       // Станция обязана принадлежать проекту. Раньше чужой stationId просто
-      // подставлялся в имя — и сессия создавалась, а broadcastKioskCommand ниже
-      // слал команду в канал kiosk:{stationId} чужого арендатора.
+      // подставлялся в имя — и сессия создавалась на чужой станции.
       if (!stationRow) return json({ error: 'station-not-found' }, 404)
       const stationName = (stationRow as any)?.name || stationId
 
@@ -403,12 +401,6 @@ export async function POST(request: Request) {
         }
       }
 
-      void broadcastKioskCommand(stationId, {
-        type: 'start_session',
-        durationSec: Math.round((endsAt.getTime() - startedAt.getTime()) / 1000),
-        tariffName: tariff.name,
-      })
-
       return json({ ok: true, data: arenaSession })
     }
 
@@ -427,8 +419,6 @@ export async function POST(request: Request) {
 
       if (updateError) throw updateError
       notified5minMap.delete(sessionId)
-      const endedStationId = (session as any)?.station_id as string | undefined
-      if (endedStationId) void broadcastKioskCommand(endedStationId, { type: 'end_session' })
       return json({ ok: true, data: session })
     }
 
@@ -507,8 +497,6 @@ export async function POST(request: Request) {
       }
 
       notified5minMap.delete(sessionId)
-      const refundStationId = (sess as any)?.station_id as string | undefined
-      if (refundStationId) void broadcastKioskCommand(refundStationId, { type: 'end_session' })
 
       return json({
         ok: true,
@@ -711,13 +699,6 @@ export async function POST(request: Request) {
 
       // Reset notification flag so the new end time gets a fresh notification
       notified5minMap.delete(sessionId)
-      const extStationId = (current as any).station_id as string | undefined
-      if (extStationId) {
-        void broadcastKioskCommand(extStationId, {
-          type: 'extend_session',
-          addSec: extraMinutes * 60,
-        })
-      }
       return json({ ok: true, data: updatedSession })
     }
 

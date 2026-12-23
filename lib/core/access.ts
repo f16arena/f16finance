@@ -539,7 +539,7 @@ export const ACCESS_PAGE_GROUPS: readonly AccessPageGroup[] = [
       { path: '/ratings', label: 'Рейтинг операторов' },
       { path: '/birthdays', label: 'Дни рождения' },
       { path: '/stations/*', label: 'Станции проекта' },
-      { path: '/arena/*', label: 'Игровая зона: зал, брони, станции, карта, игры, аналитика, киоск' },
+      { path: '/arena/*', label: 'Игровая зона: зал, брони, станции, карта, игры, аналитика' },
     ],
   },
   {
@@ -710,7 +710,6 @@ const MOVED_PATHS: Record<string, string> = {
   '/arena/map': '/stations/arena',
   '/arena/games': '/stations/arena',
   '/arena/analytics': '/stations/arena',
-  '/arena/kiosk': '/stations/arena',
 }
 
 export function canStaffRoleAccessPath(

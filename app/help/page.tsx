@@ -10,7 +10,7 @@ import { APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/public/app-links'
 export const metadata: Metadata = {
   title: 'Руководство пользователя — Orda',
   description:
-    'Полная инструкция по Orda: что это за система, как установить сайт, мобильное приложение, программу точки и киоск, как войти, раздать права, вести смену, кассу, склад, зарплату и аттестацию.',
+    'Полная инструкция по Orda: что это за система, как установить сайт, мобильное приложение и программу точки, как войти, раздать права, вести смену, кассу, склад, зарплату и аттестацию.',
 }
 
 /** Страница публичная и меняется редко — держим её в кэше пять минут. */
@@ -67,10 +67,9 @@ const sections = [
   { id: 'web', title: '3. Сайт ordaops.kz' },
   { id: 'mobile', title: '4. Приложение для телефона (iPhone и Android)' },
   { id: 'point', title: '5. Программа точки (Windows)' },
-  { id: 'kiosk', title: '6. Киоск самообслуживания' },
-  { id: 'howto', title: '7. Как делать основное' },
-  { id: 'faq', title: '8. Частые вопросы' },
-  { id: 'support', title: '9. Поддержка' },
+  { id: 'howto', title: '6. Как делать основное' },
+  { id: 'faq', title: '7. Частые вопросы' },
+  { id: 'support', title: '8. Поддержка' },
 ]
 
 /**
@@ -124,7 +123,7 @@ export default async function HelpPage() {
               </h1>
               <p className="mt-4 text-sm leading-7 text-[#4b5563]">
                 Как установить, войти и работать: сайт, приложение для iPhone,
-                iPad и Android, программа точки и киоск самообслуживания. Инструкцию можно
+                iPad и Android, и программа точки. Инструкцию можно
                 отправить новому сотруднику вместо объяснения по телефону.
               </p>
             </header>
@@ -168,11 +167,6 @@ export default async function HelpPage() {
                         <td className="py-2 pr-4">Orda Point</td>
                         <td className="py-2 pr-4">Windows</td>
                         <td className="py-2">касса на точке</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2 pr-4">Orda Kiosk</td>
-                        <td className="py-2 pr-4">Windows</td>
-                        <td className="py-2">самообслуживание клиентов</td>
                       </tr>
                     </tbody>
                   </table>
@@ -237,7 +231,7 @@ export default async function HelpPage() {
                   <li><strong>Зарплата</strong> — недельные ведомости, авансы, штрафы и премии.</li>
                   <li><strong>Задачи</strong>, <strong>Чек-листы</strong>, <strong>База знаний</strong>, <strong>Экзамены</strong> — работа команды.</li>
                   <li><strong>Командный чат</strong>, <strong>Сообщения</strong>, <strong>Новости</strong> — общение.</li>
-                  <li><strong>Устройства точки</strong> — привязка касс и киосков.</li>
+                  <li><strong>Устройства точки</strong> — привязка касс.</li>
                   <li><strong>Журнал событий</strong> — кто что сделал.</li>
                 </ul>
 
@@ -399,28 +393,9 @@ export default async function HelpPage() {
               </div>
             </section>
 
-            {/* ── 6 ─────────────────────────────────────────────────────── */}
-            <section id="kiosk">
-              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">6. Киоск самообслуживания</h2>
-              <div className="mt-4 space-y-3 text-sm leading-7">
-                <p>Киоск для клиентов: выбор услуги и оплата без оператора.</p>
-                <ol className="list-decimal space-y-1 pl-6">
-                  <li>Установите <code className="rounded bg-[#eef2f8] px-1">Orda-Kiosk-Setup-&lt;версия&gt;.exe</code>.</li>
-                  <li>На сайте создайте станцию и получите ключ подготовки.</li>
-                  <li>При первом запуске укажите код станции, адрес сайта и ключ подготовки.</li>
-                  <li>Программа зарегистрируется и перейдёт в режим киоска на весь экран.</li>
-                </ol>
-                <p>
-                  Настройки хранятся локально; выход из режима киоска — по
-                  служебной комбинации, заданной при установке.
-                </p>
-                <HelpFigure slot="kiosk-welcome" images={images} />
-              </div>
-            </section>
-
             {/* ── 7 ─────────────────────────────────────────────────────── */}
             <section id="howto">
-              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">7. Как делать основное</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">6. Как делать основное</h2>
               <div className="mt-4 space-y-3 text-sm leading-7">
                 <h3 className="text-base font-semibold text-[#0b1f3b]">Завести оператора</h3>
                 <p>
@@ -468,7 +443,7 @@ export default async function HelpPage() {
 
             {/* ── 8 ─────────────────────────────────────────────────────── */}
             <section id="faq">
-              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">8. Частые вопросы</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">7. Частые вопросы</h2>
               <div className="mt-4 space-y-3 text-sm leading-7">
                 <p><strong>Не могу войти в приложение.</strong> Проверьте, что учётную запись выдал владелец и она активна. Оператор входит по логину, а не по почте. Если пароль временный, войдите сначала в программе на точке — она попросит его сменить.</p>
                 <p><strong>В приложении нет раздела, который есть на сайте.</strong> Значит, право на него не выдано: меню строится из прав. Попросите владельца открыть «Управление доступом».</p>
@@ -481,7 +456,7 @@ export default async function HelpPage() {
 
             {/* ── 9 ─────────────────────────────────────────────────────── */}
             <section id="support">
-              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">9. Поддержка</h2>
+              <h2 className="text-2xl font-semibold tracking-tight text-[#0b1f3b]">8. Поддержка</h2>
               <div className="mt-4 space-y-2 text-sm leading-7">
                 <p>Почта: <strong>{LEGAL_ENTITY.emailSupport}</strong></p>
                 <p>Телефон: <strong>{LEGAL_ENTITY.phone}</strong></p>
