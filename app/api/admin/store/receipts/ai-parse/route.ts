@@ -3,8 +3,16 @@ import { PDFParse } from 'pdf-parse'
 import { logAiUsageSafe } from '@/lib/ai/usage-tracker'
 import { requireCapability } from '@/lib/server/capabilities'
 import { requireOrgFeature } from '@/lib/server/entitlements'
-import { matchInvoiceItems, parseInvoiceWithGPT, type ParsedInvoice } from '@/lib/server/invoice-parser'
-import { fetchInventoryItemsForMatching, fetchInvoiceNameMappings } from '@/lib/server/repositories/invoice'
+import {
+  checkInvoiceTotals,
+  invoiceAiModel,
+  matchInvoiceItemsWithAi,
+  parseInvoiceTextWithGPT,
+  parseInvoiceWithGPT,
+  type ParsedInvoice,
+} from '@/lib/server/invoice-parser'
+import { fetchInventoryItemsForMatching, fetchInvoiceNameMappings, fetchInvoiceSupplierContext } from '@/lib/server/repositories/invoice'
+import { resolveCompanyScope } from '@/lib/server/organizations'
 import { createRequestSupabaseClient, getRequestAccessContext } from '@/lib/server/request-auth'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
@@ -136,9 +144,6 @@ async function suggestCogsCategory(params: {
 }
 
 async function parseInvoiceFromPdfText(pdfBytes: Uint8Array): Promise<ParsedInvoice> {
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) throw new Error('OPENAI_API_KEY not configured')
-  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini'
   const parser = new PDFParse({ data: Buffer.from(pdfBytes) })
   let parsedPdf: { text?: string } | null = null
   try {
@@ -151,55 +156,7 @@ async function parseInvoiceFromPdfText(pdfBytes: Uint8Array): Promise<ParsedInvo
     throw new Error('PDF пустой или текст не распознан. Попробуйте фото накладной.')
   }
 
-  const prompt = [
-    'Извлеки данные накладной из текста и верни только JSON без пояснений.',
-    'Формат строго:',
-    '{"items":[{"invoice_name":"...", "quantity":1, "unit_cost":0, "total_cost":0, "barcode":null}], "supplier_name":"...", "invoice_number":"...", "invoice_date":"YYYY-MM-DD или null", "raw_text":"..."}',
-    'Правила:',
-    '- quantity число > 0, если не найдено ставь 1.',
-    '- unit_cost и total_cost числа >= 0.',
-    '- Если total_cost нет, можно quantity * unit_cost.',
-    '- barcode либо строка, либо null.',
-    '- raw_text верни кратко (до 2000 символов).',
-    '',
-    'Текст документа:',
-    rawText.slice(0, 20000),
-  ].join('\n')
-
-  const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      ...(model.startsWith('gpt-5') ? { reasoning_effort: 'low' } : { temperature: 0.1 }),
-      max_completion_tokens: 1800,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  })
-  const openaiJson = await openaiRes.json().catch(() => null)
-  if (!openaiRes.ok || openaiJson?.error) {
-    throw new Error(openaiJson?.error?.message || `OpenAI error (${openaiRes.status})`)
-  }
-
-  const content = String(openaiJson?.choices?.[0]?.message?.content || '').trim()
-  const parsed = parseAiJson<ParsedInvoice>(content)
-  const items = Array.isArray(parsed?.items) ? parsed.items : []
-  return {
-    items: items.map((item: any) => ({
-      invoice_name: String(item?.invoice_name || '').trim(),
-      quantity: Number(item?.quantity || 0),
-      unit_cost: Number(item?.unit_cost || 0),
-      total_cost: Number(item?.total_cost || 0),
-      barcode: item?.barcode ? String(item.barcode) : null,
-    })).filter((item) => item.invoice_name && item.quantity > 0),
-    supplier_name: parsed?.supplier_name ? String(parsed.supplier_name) : null,
-    invoice_number: parsed?.invoice_number ? String(parsed.invoice_number) : null,
-    invoice_date: parsed?.invoice_date ? String(parsed.invoice_date) : null,
-    raw_text: parsed?.raw_text ? String(parsed.raw_text).slice(0, 2000) : rawText.slice(0, 2000),
-  }
+  return parseInvoiceTextWithGPT(rawText)
 }
 
 export async function POST(req: Request) {
@@ -233,42 +190,36 @@ export async function POST(req: Request) {
     // и справочники ВСЕХ арендаторов уходили в подбор позиций и в промпт AI.
     const orgId =
       access.activeOrganization?.id || (access.isSuperAdmin ? null : '00000000-0000-0000-0000-000000000000')
-    const matchScope = { organizationId: orgId, supplierId }
+    const companyScope = await resolveCompanyScope({
+      activeOrganizationId: access.activeOrganization?.id || null,
+      isSuperAdmin: access.isSuperAdmin,
+      companyRestriction: access.companyRestriction,
+    })
 
-    // Изоляция: поставщик читается только в своей орг (раньше — по присланному id без орг).
-    let supplierQuery: any = Promise.resolve({ data: null })
-    if (supplierId) {
-      let sq = supabase.from('inventory_suppliers').select('id, name, organization_name').eq('id', supplierId)
-      if (orgId) sq = sq.eq('organization_id', orgId)
-      supplierQuery = sq.maybeSingle()
-    }
-    const [inventoryItems, nameMappings, fileData, supplierRow] = await Promise.all([
+    const [inventoryItems, nameMappings, fileData] = await Promise.all([
       fetchInventoryItemsForMatching(supabase as any, { organizationId: orgId }),
-      fetchInvoiceNameMappings(supabase as any, matchScope),
+      fetchInvoiceNameMappings(supabase as any, { organizationId: orgId }),
       urlToDataUrl(invoiceFileUrl),
-      supplierQuery,
     ])
     const apiKey = process.env.OPENAI_API_KEY
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini'
-
-    const supplierAliases = supplierId
-      ? nameMappings
-          .filter((m) => m.supplier_id && String(m.supplier_id) === String(supplierId))
-          .map((m) => ({
-            raw_name: m.invoice_name,
-            item_id: m.item_id,
-            item_name: m.item_name,
-            last_unit_cost: m.last_unit_cost ?? null,
-          }))
-      : []
-    const supplierName: string | null = supplierRow && (supplierRow as any).data
-      ? ((supplierRow as any).data?.organization_name || (supplierRow as any).data?.name || null)
-      : null
+    const model = invoiceAiModel()
 
     const parsed = fileData.mime === 'application/pdf'
       ? await parseInvoiceFromPdfText(fileData.bytes)
-      : await parseInvoiceWithGPT(fileData.dataUrl, inventoryItems, { supplierAliases, supplierName })
-    const matched = matchInvoiceItems(parsed.items || [], inventoryItems, nameMappings, { supplierId })
+      : await parseInvoiceWithGPT(fileData.dataUrl)
+    if (parsed.items.length === 0) {
+      throw new Error('На файле не нашлось строк с товарами. Сфотографируйте накладную целиком и ровно.')
+    }
+    // Поставщика узнаём по накладной, а его прошлые приёмки подсказывают ИИ товар.
+    const { supplier, purchases } = await fetchInvoiceSupplierContext(
+      supabase as any,
+      { organizationId: orgId, supplierId, companyIds: companyScope.allowedCompanyIds },
+      parsed,
+      nameMappings,
+    )
+    const matchSupplierId = supplier?.id || null
+    const { items: matched, aiError } = await matchInvoiceItemsWithAi(parsed.items, inventoryItems, nameMappings, { supplierId: matchSupplierId, purchases })
+    const totals = checkInvoiceTotals(parsed)
     // Изоляция: справочник COGS-категорий тенантный — без фильтра названия
     // категорий чужих организаций уходили в промпт AI и в ответ (cogs_suggestion).
     let cogsQuery: any = supabase
@@ -306,19 +257,23 @@ export async function POST(req: Request) {
       userId: access.user?.id || null,
       endpoint: '/api/admin/store/receipts/ai-parse',
       model,
-      payload: { mime: fileData.mime, matchedCount, unmatchedCount },
+      payload: { mime: fileData.mime, matchedCount, unmatchedCount, totalsDiff: totals.diff, matchError: aiError },
     })
 
     return json({
       ok: true,
       data: {
         supplier_name: parsed.supplier_name || null,
+        supplier_id: matchSupplierId,
+        history_count: purchases.length,
         invoice_number: parsed.invoice_number || null,
         invoice_date: parsed.invoice_date || null,
         raw_text: parsed.raw_text || null,
         total_amount: total,
         matched_count: matchedCount,
         unmatched_count: unmatchedCount,
+        totals,
+        match_error: aiError,
         cogs_suggestion: cogsSuggestion,
         items: matched.map((item) => ({
           invoice_name: item.invoice_name,
@@ -329,6 +284,8 @@ export async function POST(req: Request) {
           matched_item_id: item.matched_item_id || null,
           matched_item_name: item.matched_item_name || null,
           match_source: item.match_source || null,
+          match_confidence: item.match_confidence || null,
+          match_note: item.match_note || null,
           last_unit_cost: item.last_unit_cost ?? null,
           last_sale_price: item.last_sale_price ?? null,
           unit_cost_change_pct: item.unit_cost_change_pct ?? null,
@@ -341,7 +298,7 @@ export async function POST(req: Request) {
       await logAiUsageSafe(access.supabase, {
         userId: access.user?.id || null,
         endpoint: '/api/admin/store/receipts/ai-parse',
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        model: invoiceAiModel(),
         status: 'error',
         error: error?.message || String(error),
       })

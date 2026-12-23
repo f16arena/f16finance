@@ -69,6 +69,8 @@ export function useReceiptForm({
   const [expenseCategoriesFallback, setExpenseCategoriesFallback] = useState<ExpenseCategoryOption[]>([])
   const [uploadingInvoice, setUploadingInvoice] = useState(false)
   const [aiParsing, setAiParsing] = useState(false)
+  // Ошибка ИИ — отдельно от общей: та внизу длинного окна, у кнопки её не видно.
+  const [aiError, setAiError] = useState<string | null>(null)
   const [aiParseResult, setAiParseResult] = useState<AiParseResult | null>(null)
   const [comment, setComment] = useState('')
   const [lines, setLines] = useState<ReceiptLine[]>([emptyLine()])
@@ -443,6 +445,7 @@ export function useReceiptForm({
       setInvoiceNumber('')
       setInvoiceFileUrl('')
       setAiParseResult(null)
+      setAiError(null)
       setExpenseCategoryId('')
       setPaymentMethod('cash')
       setPaymentMode('now')
@@ -476,6 +479,7 @@ export function useReceiptForm({
         production_date: line.production_date?.trim() || null,
         expiry_date: line.expiry_date?.trim() || null,
         return_qty: line.return_qty?.trim() || null,
+        invoice_name: line.invoice_name?.trim() || null,
       }))
       .filter((line) => line.item_id)
 
@@ -531,6 +535,7 @@ export function useReceiptForm({
     setInvoiceNumber(String(payload.invoice_number || ''))
     setInvoiceFileUrl(String(payload.invoice_file_url || ''))
     setAiParseResult(null)
+    setAiError(null)
     setExpenseCategoryId(String(payload.expense_category_id || ''))
     setPaymentMethod(payload.payment_method === 'kaspi' ? 'kaspi' : 'cash')
     setPaymentMode((payload as any).payment_mode === 'deferred' ? 'deferred' : 'now')
@@ -566,6 +571,7 @@ export function useReceiptForm({
             production_date: String((item as any).production_date || ''),
             expiry_date: String((item as any).expiry_date || ''),
             return_qty: String((item as any).return_qty || ''),
+            invoice_name: String(item.invoice_name || ''),
           }
         })
       : [emptyLine()]
@@ -691,6 +697,7 @@ export function useReceiptForm({
       if (!response.ok || !json?.ok) throw new Error(json?.error || 'Не удалось загрузить накладную')
       setInvoiceFileUrl(String(json.document_url || ''))
       setAiParseResult(null)
+      setAiError(null)
     } catch (err: any) {
       setError(err?.message || 'Не удалось загрузить накладную')
     } finally {
@@ -721,17 +728,10 @@ export function useReceiptForm({
 
   const runAiInvoiceParse = async () => {
     setError(null)
+    setAiError(null)
     setSuccess(null)
     if (!invoiceFileUrl) {
-      setError('Сначала загрузите накладную, потом запустите ИИ-распознавание.')
-      return
-    }
-    if (supplierMode === 'existing' && !supplierId) {
-      setError('Выберите поставщика — без него ИИ не может использовать обученные алиасы.')
-      return
-    }
-    if (supplierMode === 'new' && !supplierName.trim()) {
-      setError('Заполните данные поставщика — без него ИИ не может использовать обученные алиасы.')
+      setAiError('Сначала загрузите накладную, потом запустите распознавание.')
       return
     }
     setAiParsing(true)
@@ -757,7 +757,8 @@ export function useReceiptForm({
       setSuccess('ИИ распознал накладную. Проверьте и примените данные.')
     } catch (err: any) {
       setAiParseResult(null)
-      setError(err?.message || 'Не удалось распознать накладную')
+      setAiError(null)
+      setAiError(err?.message || 'Не удалось распознать накладную')
     } finally {
       setAiParsing(false)
     }
@@ -765,20 +766,24 @@ export function useReceiptForm({
 
   const applyAiParseResult = () => {
     if (!aiParseResult) return
-    if (aiParseResult.supplier_name) {
-      const normalizedName = aiParseResult.supplier_name.trim().toLowerCase()
-      const existingSupplier = (data?.suppliers || []).find((s) => String(s.name || '').trim().toLowerCase() === normalizedName)
+    // Поставщика, выбранного человеком, накладная не перебивает: на бумаге часто другое юрлицо.
+    const supplierChosen = supplierMode === 'existing' ? Boolean(supplierId) : Boolean(supplierName.trim())
+    if ((aiParseResult.supplier_id || aiParseResult.supplier_name) && !supplierChosen) {
+      const paperName = aiParseResult.supplier_name || ''
+      const normalizedName = paperName.trim().toLowerCase()
+      const existingSupplier = (data?.suppliers || []).find((s) => s.id === aiParseResult.supplier_id)
+        || (data?.suppliers || []).find((s) => String(s.name || '').trim().toLowerCase() === normalizedName)
       if (existingSupplier) {
         setSupplierMode('existing')
         setSupplierId(existingSupplier.id)
         setSupplierName('')
         setSupplierOrganizationName('')
         setSupplierBinIin('')
-      } else {
+      } else if (paperName) {
         setSupplierMode('new')
         setSupplierId('')
-        setSupplierName(aiParseResult.supplier_name)
-        setSupplierOrganizationName(aiParseResult.supplier_name)
+        setSupplierName(paperName)
+        setSupplierOrganizationName(paperName)
       }
     }
     if (aiParseResult.invoice_number) setInvoiceNumber(aiParseResult.invoice_number)
@@ -788,7 +793,7 @@ export function useReceiptForm({
     }
 
     const parsedLines = (aiParseResult.items || [])
-      .map((item) => ({ ...item, resolved_item_id: item.manual_item_id || item.matched_item_id }))
+      .map((item) => ({ ...item, resolved_item_id: item.manual_item_id }))
       .filter((item) => item.resolved_item_id && Number(item.quantity || 0) > 0)
       .map((item) => {
         const catalog = (data?.items || []).find((row) => row.id === item.resolved_item_id)
@@ -815,9 +820,15 @@ export function useReceiptForm({
 
     if (parsedLines.length > 0) {
       setLines(parsedLines)
+      const skipped = (aiParseResult.items || []).length - parsedLines.length
+      if (skipped > 0) {
+        setAiError(`В форму не попало строк: ${skipped}. Выберите для них товар ниже и примените ещё раз или добавьте вручную.`)
+      } else {
+        setAiError(null)
+      }
       setSuccess(`Применено ${parsedLines.length} строк из распознанной накладной.`)
     } else {
-      setError('ИИ не нашел сопоставленных товаров. Добавьте строки вручную.')
+      setAiError('Ни одной строке не подобран товар. Выберите товары ниже или добавьте строки вручную.')
     }
   }
 
@@ -825,7 +836,7 @@ export function useReceiptForm({
     setAiParseResult((current) => {
       if (!current) return current
       const nextItems = current.items.map((item, i) => (i === index ? { ...item, manual_item_id: itemId || null } : item))
-      const matchedCount = nextItems.filter((item) => item.manual_item_id || item.matched_item_id).length
+      const matchedCount = nextItems.filter((item) => item.manual_item_id).length
       return {
         ...current,
         items: nextItems,
@@ -884,7 +895,7 @@ export function useReceiptForm({
     expenseCategoryId, setExpenseCategoryId,
     paymentMethod, setPaymentMethod, paymentMode, setPaymentMode,
     paymentReceiptFileUrl, uploadingPaymentReceipt, isConsignment, setIsConsignment,
-    dueDate, setDueDate, uploadingInvoice, aiParsing, aiParseResult,
+    dueDate, setDueDate, uploadingInvoice, aiParsing, aiError, aiParseResult,
     comment, setComment, lines,
     quickQuery, setQuickQuery, repeatMode, setRepeatMode, quickError, setQuickError, quickInputRef,
     templateName, setTemplateName, savedTemplates,

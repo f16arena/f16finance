@@ -8,12 +8,22 @@ import type { ReceiptForm } from '@/components/store/receipts/use-receipt-form'
 
 /** Итог и «Провести» всегда на виду: форма длинная, сумму не надо искать внизу. */
 export function ReceiptFormFooter({ form, error }: { form: ReceiptForm; error: string | null }) {
-  const { returnTotal, receiptTotal, saveDraft, saving, loading } = form
+  const { returnTotal, receiptTotal, saveDraft, saving, loading, aiParseResult } = form
+  // «Итого» с бумаги против формы: ловит 24 вместо 30 и пропущенную строку до проведения.
+  // Сошлось с точностью до округления цены за штуку — сравниваем со строками, иначе копейки дадут ложную тревогу.
+  const totals = aiParseResult?.totals ?? null
+  const invoiceTotal = (totals?.diff === 0 ? totals.lines_total : totals?.invoice_total) ?? null
+  const missing = invoiceTotal == null ? 0 : invoiceTotal - (receiptTotal + returnTotal)
 
   return (
     <div className="sticky -bottom-4 z-10 -mx-5 -mb-4 space-y-2 border-t border-border bg-card/95 px-5 py-3 backdrop-blur sm:-mx-6 sm:px-6">
       {error ? (
         <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-4 py-2 text-sm text-rose-700 dark:text-rose-300">{error}</div>
+      ) : null}
+      {invoiceTotal != null && receiptTotal > 0 && Math.abs(missing) >= 1 ? (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-200">
+          В накладной {formatMoney(invoiceTotal)}, в форме {missing > 0 ? 'меньше' : 'больше'} на {formatMoney(Math.abs(missing))}. Проверьте количество, цены и все ли строки добавлены.
+        </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

@@ -78,6 +78,7 @@ export type InventoryReceiptDraft = {
       sale_price?: number | string
       is_bonus?: boolean
       comment?: string | null
+      invoice_name?: string | null
     }>
   }
   status: string
@@ -124,6 +125,9 @@ export type AiParseItem = {
   matched_item_id: string | null
   matched_item_name: string | null
   match_source: 'barcode' | 'mapping' | 'mapping_supplier' | 'mapping_global' | 'gpt' | null
+  /** 'low' — ИИ не уверен, строку проверяет человек. */
+  match_confidence?: 'high' | 'low' | null
+  match_note?: string | null
   last_unit_cost?: number | null
   last_sale_price?: number | null
   unit_cost_change_pct?: number | null
@@ -132,12 +136,19 @@ export type AiParseItem = {
 
 export type AiParseResult = {
   supplier_name: string | null
+  /** Поставщик из справочника: выбранный человеком или узнанный по БИН/названию. */
+  supplier_id?: string | null
+  /** Сколько его товаров взято из прошлых приёмок как подсказка. */
+  history_count?: number
   invoice_number: string | null
   invoice_date: string | null
   raw_text: string | null
   total_amount: number
   matched_count: number
   unmatched_count: number
+  /** Сверка с «Итого» на бумаге. */
+  totals?: { invoice_total: number | null; lines_total: number; diff: number | null; bad_lines: string[] } | null
+  match_error?: string | null
   cogs_suggestion?: {
     recommended_category_id: string | null
     recommended_category_name: string | null

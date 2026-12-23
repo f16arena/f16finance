@@ -14,7 +14,7 @@ import type { InventoryItem } from '@/components/store/receipts/types'
 export function ReceiptInvoiceSection({ form, items }: { form: ReceiptForm; items: InventoryItem[] }) {
   const { can } = useCapabilities()
   const canAiParse = can('store-receipts.ai_parse')
-  const { uploadInvoice, uploadingInvoice, invoiceFileUrl, aiParsing, runAiInvoiceParse } = form
+  const { uploadInvoice, uploadingInvoice, invoiceFileUrl, aiParsing, aiError, runAiInvoiceParse } = form
 
   return (
     <div data-tour="receipt-invoice" className="space-y-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-3">
@@ -48,6 +48,12 @@ export function ReceiptInvoiceSection({ form, items }: { form: ReceiptForm; item
       ) : (
         <p className="text-xs text-amber-700 dark:text-amber-200">Без загруженной накладной приемка не будет проведена.</p>
       )}
+      {aiParsing ? (
+        <p className="text-xs text-muted-foreground">Читаю накладную и ищу товары в каталоге. Обычно до минуты.</p>
+      ) : null}
+      {aiError ? (
+        <p role="alert" className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{aiError}</p>
+      ) : null}
       <ReceiptAiResult form={form} items={items} />
     </div>
   )

@@ -10,18 +10,23 @@ import { handleExamAnswer, handleExamTextAnswer } from '@/lib/server/operator-ex
 import { safeEqual } from '@/lib/server/safe-equal'
 import {
   buildInvoiceConfirmationText,
+  invoiceAiModel,
   downloadTelegramFileAsBase64,
-  matchInvoiceItems,
+  isConfidentMatch,
+  matchInvoiceItemsWithAi,
   parseInvoiceWithGPT,
 } from '@/lib/server/invoice-parser'
 import {
   cancelInvoiceSession,
+  claimInvoiceSession,
   confirmInvoiceSession,
   createInvoiceSession,
-  fetchFirstWarehouseLocation,
   fetchInventoryItemsForMatching,
   fetchInvoiceNameMappings,
   fetchInvoiceSession,
+  fetchInvoiceSupplierContext,
+  fetchInvoiceWarehouses,
+  updateInvoiceSession,
   upsertInvoiceNameMappings,
 } from '@/lib/server/repositories/invoice'
 import { postInventoryReceipt, decideInventoryRequest } from '@/lib/server/repositories/inventory'
@@ -329,7 +334,7 @@ function buildHelpText(user: BotUser): string {
       '/today_shifts — смены на сегодня (день и ночь)',
       '',
       '<b>📦 Склад:</b>',
-      'Отправьте фото накладной — бот создаст приёмку автоматически',
+      'Отправьте фото накладной — бот найдёт товары и предложит создать приёмку',
     )
   }
 
@@ -1075,103 +1080,207 @@ function parseTextResponse(text: string): { taskNumber: number; response: TaskRe
 
 // ─── Invoice photo handler ────────────────────────────────────────────────────
 
-async function handleInvoicePhoto(chatId: number, messageId: number, telegramUserId: string, fileId: string, scopeOrgId: string | null = null) {
+/** Фото чека → расход: распознать и предложить выбрать точку. */
+async function handleExpensePhoto(chatId: string | number, fileId: string, botUser: BotUser) {
+  const supabase = createAdminSupabaseClient()
+  const apiKey = process.env.OPENAI_API_KEY
+  const botToken = process.env.TELEGRAM_BOT_TOKEN || ''
+  if (!apiKey) { await sendTelegramText(chatId, '⚠️ OpenAI API не настроен.'); return }
+
+  const processingMsg = await callTelegram('sendMessage', { chat_id: String(chatId), text: '🧾 Читаю чек...', parse_mode: 'HTML' }).catch(() => null)
+  const processingId = processingMsg?.result?.message_id ?? null
+  const editMsg = async (text: string) => {
+    if (processingId) await callTelegram('editMessageText', { chat_id: String(chatId), message_id: processingId, text, parse_mode: 'HTML' }).catch(() => sendTelegramText(chatId, text))
+    else await sendTelegramText(chatId, text)
+  }
+
+  try {
+    const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`)
+    const fileData = await fileRes.json()
+    const filePath = fileData?.result?.file_path
+    if (!filePath) { await editMsg('❌ Не удалось скачать фото.'); return }
+
+    const imgRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`)
+    const imgBuffer = await imgRes.arrayBuffer()
+    const base64 = Buffer.from(imgBuffer).toString('base64')
+    const imageDataUrl = `data:image/jpeg;base64,${base64}`
+
+    const today = todayISO()
+    const parsed = await parseExpenseFromImage(imageDataUrl, apiKey, today)
+    if (!parsed) { await editMsg('❌ Не удалось распознать чек. Попробуй другое фото.'); return }
+    await logAiUsageSafe(supabase, {
+      endpoint: '/api/telegram/webhook:expense-receipt-image',
+      model: 'gpt-4o',
+      payload: { chatId: String(chatId), amount: parsed.amount, category: parsed.category },
+    })
+
+    // Изоляция: кнопки выбора точки строятся из companies. Без фильтра по орг
+    // бот показывал список всех клиентов SaaS и позволял записать расход в чужую точку.
+    const photoCompanyIds = await botCompanyScope(botUser)
+    // Закрытая точка — только история: записать в неё новый расход нельзя.
+    let photoCompaniesQuery = supabase.from('companies').select('id, name').is('archived_at', null)
+    if (photoCompanyIds) photoCompaniesQuery = photoCompaniesQuery.in('id', photoCompanyIds)
+    const { data: companiesData } = await photoCompaniesQuery
+    const companiesList = (companiesData || []) as Array<{ id: string; name: string }>
+    if (companiesList.length === 0) { await editMsg('⚠️ У вашей организации нет точек — некуда записать расход.'); return }
+    const session = { parsed, companies: companiesList, selectedCompanyId: companiesList[0]?.id || null }
+    await supabase.from('telegram_chat_history').upsert({ chat_id: `pdf_expense_${chatId}`, history: [{ content: JSON.stringify(session) }], updated_at: new Date().toISOString() })
+
+    const payMethod = parsed.payment_method === 'kaspi' ? 'Безналичный' : parsed.payment_method === 'card' ? 'Карта' : 'Наличные'
+    const companyButtons = companiesList.map((c) => [{ text: (c.id === session.selectedCompanyId ? '✅ ' : '') + c.name, callback_data: `pdf_company_${chatId}_${c.id}` }])
+    const confirmText = [`🧾 <b>Распознан чек</b>`, ``, `💰 Сумма: <b>${parsed.amount.toLocaleString('ru-RU')} ₸</b>`, `📁 Категория: <b>${parsed.category}</b>`, `📅 Дата: <b>${parsed.date}</b>`, `💳 Оплата: <b>${payMethod}</b>`, parsed.vendor ? `🏪 ${parsed.vendor}` : '', parsed.comment ? `📝 ${parsed.comment}` : '', ``, `Выбери точку:`].filter(Boolean).join('\n')
+    await callTelegram('editMessageText', { chat_id: String(chatId), message_id: processingId, text: confirmText, parse_mode: 'HTML', reply_markup: { inline_keyboard: [...companyButtons, [{ text: '✅ Добавить в расходы', callback_data: `pdf_confirm_${chatId}` }, { text: '❌ Отмена', callback_data: `pdf_cancel_${chatId}` }]] } }).catch(() => null)
+  } catch (e: any) {
+    await editMsg(`❌ Ошибка: ${e?.message || 'Неизвестная ошибка'}`)
+  }
+}
+
+type InvoiceWarehouse = { id: string; name: string }
+
+function invoiceKeyboard(sessionId: string, items: any[], warehouses: InvoiceWarehouse[], warehouseId: string) {
+  const ready = items.filter(isConfidentMatch).length
+  const rows: Array<Array<{ text: string; callback_data: string }>> = []
+  items.forEach((it, index) => {
+    if (it.matched_item_id && !isConfidentMatch(it) && rows.length < 20) {
+      rows.push([{ text: `👍 Верно: ${String(it.invoice_name).slice(0, 40)}`, callback_data: `invoice:${sessionId}:ok:${index}` }])
+    }
+  })
+  if (warehouses.length > 1) {
+    warehouses.slice(0, 20).forEach((w, index) => {
+      rows.push([{ text: `${w.id === warehouseId ? '🔘' : '⚪'} ${w.name}`, callback_data: `invoice:${sessionId}:wh:${index}` }])
+    })
+  }
+  if (ready > 0) rows.push([{ text: `✅ Создать приёмку (${ready} из ${items.length})`, callback_data: `invoice:${sessionId}:confirm` }])
+  rows.push([{ text: '❌ Отмена', callback_data: `invoice:${sessionId}:cancel` }])
+  return { inline_keyboard: rows }
+}
+
+async function handleInvoicePhoto(chatId: number, messageId: number, telegramUserId: string, fileId: string, botUser: BotUser) {
   const supabase = createAdminSupabaseClient()
   const token = requiredEnv('TELEGRAM_BOT_TOKEN')
 
-  // 1. Acknowledge — let user know we're processing
-  await sendTelegramText(chatId, '⏳ Обрабатываю накладную, подождите...')
+  await sendTelegramText(chatId, '⏳ Читаю накладную, это займёт до минуты...')
 
-  // 2. Get file path from Telegram
   const fileRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`)
   const fileData = await fileRes.json()
   const filePath: string = fileData?.result?.file_path
   if (!filePath) throw new Error('Не удалось получить файл из Telegram')
-
-  // 3. Download and encode photo
   const imageDataUrl = await downloadTelegramFileAsBase64(filePath)
 
-  // 4. Склад берём строго свой: общий «первый склад в системе» приходовал бы
-  //    товар на склад другого клиента SaaS. Без орг — не приходуем вообще.
-  let warehouse: { id: string; name: string; organization_id: string | null } | null = null
-  if (scopeOrgId) {
-    const { data } = await supabase
-      .from('inventory_locations')
-      .select('id, name, organization_id')
-      .eq('location_type', 'warehouse')
-      .eq('is_active', true)
-      .eq('organization_id', scopeOrgId)
-      .order('name', { ascending: true })
-      .limit(1)
-      .maybeSingle()
-    warehouse = (data as any) || null
-  } else {
-    // Супер-админ платформы (орг не задана) — прежнее поведение.
-    warehouse = await fetchFirstWarehouseLocation(supabase)
-  }
-  if (!warehouse) {
-    await sendTelegramText(chatId, '⚠️ Нет активных складов в системе. Создайте склад в разделе «Магазин».')
+  // Склады строго свои: чужой склад приходовал бы товар другому клиенту SaaS.
+  // Первым идёт тот, куда приходовали последний раз, а не первый по алфавиту.
+  const warehouses = await fetchInvoiceWarehouses(supabase, {
+    organizationId: botOrgScope(botUser),
+    companyIds: await botCompanyScope(botUser),
+    restrictToCompanies: Boolean(botUser.companyRestriction),
+  })
+  if (warehouses.length === 0) {
+    await sendTelegramText(chatId, '⚠️ Нет доступных складов. Создайте склад в разделе «Магазин».')
     return
   }
+  const orgIds = new Set(warehouses.map((w) => w.organization_id))
+  if (orgIds.size > 1) {
+    // Аккаунт без организации видит склады разных клиентов — угадывать нельзя.
+    await sendTelegramText(chatId, '⚠️ Ваш Telegram не привязан к организации, поэтому непонятно, чей это склад. Привяжите его к сотруднику на сайте или примите накладную там.')
+    return
+  }
+  const warehouse = warehouses[0]
   const orgScope = { organizationId: warehouse.organization_id }
 
-  // Then load inventory and mappings scoped to that organization (no supplier in Telegram path).
   const [inventoryItems, mappings] = await Promise.all([
     fetchInventoryItemsForMatching(supabase, orgScope),
     fetchInvoiceNameMappings(supabase, orgScope),
   ])
-
   if (inventoryItems.length === 0) {
     await sendTelegramText(chatId, '⚠️ Каталог товаров пуст. Добавьте товары в разделе «Магазин → Каталог».')
     return
   }
 
-  // 5. Parse with GPT-4o (no supplier alias context — supplier is unknown in Telegram flow).
-  const parsed = await parseInvoiceWithGPT(imageDataUrl, inventoryItems)
-
-  if (!parsed.items || parsed.items.length === 0) {
-    await sendTelegramText(chatId, '❌ Не удалось распознать товары на фото. Убедитесь, что фото чёткое и содержит накладную или чек.')
+  const parsed = await parseInvoiceWithGPT(imageDataUrl)
+  if (parsed.items.length === 0) {
+    await sendTelegramText(chatId, '❌ Не нашёл на фото строк с товарами. Сфотографируйте накладную целиком и ровно.')
+    return
+  }
+  const { supplier, purchases } = await fetchInvoiceSupplierContext(
+    supabase,
+    { ...orgScope, companyIds: await botCompanyScope(botUser) },
+    parsed,
+    mappings,
+  )
+  const { items, aiError } = await matchInvoiceItemsWithAi(parsed.items, inventoryItems, mappings, { supplierId: supplier?.id, purchases })
+  await logAiUsageSafe(supabase, {
+    endpoint: '/api/telegram/webhook:invoice-photo',
+    model: invoiceAiModel(),
+    payload: { chatId: String(chatId), lines: items.length, matched: items.filter((it) => it.matched_item_id).length, matchError: aiError },
+  })
+  if (aiError) {
+    await sendTelegramText(chatId, '⚠️ Строки прочитал, но товары подобрать не смог. Отправьте фото ещё раз через пару минут.')
     return
   }
 
-  // 6. Match items to inventory (no supplier scope — webhook doesn't know which supplier).
-  const matchedItems = matchInvoiceItems(parsed.items, inventoryItems, mappings)
-  const hasAnyMatch = matchedItems.some((it) => it.matched_item_id)
-
-  // 7. Save session to DB
+  const shortWarehouses = warehouses.map((w) => ({ id: w.id, name: w.name }))
   const sessionId = await createInvoiceSession(supabase, {
     telegram_user_id: telegramUserId,
     chat_id: String(chatId),
     message_id: messageId,
-    parsed_data: { invoice: parsed, items: matchedItems },
+    parsed_data: { invoice: parsed, items, warehouses: shortWarehouses },
     warehouse_location_id: warehouse.id,
   })
 
-  // 8. Build confirmation message
-  const confirmText = buildInvoiceConfirmationText(matchedItems, parsed, warehouse.name)
-
-  // 9. Send with inline keyboard
-  const keyboard = hasAnyMatch
-    ? {
-        inline_keyboard: [
-          [
-            { text: '✅ Создать приёмку', callback_data: `invoice:${sessionId}:confirm` },
-            { text: '❌ Отмена', callback_data: `invoice:${sessionId}:cancel` },
-          ],
-        ],
-      }
-    : {
-        inline_keyboard: [
-          [{ text: '❌ Отмена', callback_data: `invoice:${sessionId}:cancel` }],
-        ],
-      }
-
   await callTelegram('sendMessage', {
     chat_id: String(chatId),
-    text: ordaTelegramFrame(confirmText),
+    text: ordaTelegramFrame(buildInvoiceConfirmationText(items, parsed, warehouse.name)),
     parse_mode: 'HTML',
-    reply_markup: keyboard,
+    reply_markup: invoiceKeyboard(sessionId, items, shortWarehouses, warehouse.id),
   })
+}
+
+/** Кнопки под накладной: «Верно» у сомнительной строки и выбор склада. */
+async function handleInvoiceEdit(
+  callbackQueryId: string,
+  chatId: string | number,
+  messageId: number | undefined,
+  telegramUserId: string,
+  sessionId: string,
+  action: 'ok' | 'wh',
+  index: number,
+) {
+  const supabase = createAdminSupabaseClient()
+  const session = await fetchInvoiceSession(supabase, sessionId)
+  if (!session || session.telegram_user_id !== telegramUserId || session.status !== 'pending' || new Date(session.expires_at) < new Date()) {
+    await answerCallbackQuery(callbackQueryId, 'Накладная уже закрыта или истекла', true)
+    return
+  }
+  const data = session.parsed_data as { invoice: any; items: any[]; warehouses?: InvoiceWarehouse[] }
+  const warehouses = data.warehouses || []
+  let warehouseId = String(session.warehouse_location_id || '')
+  if (action === 'ok') {
+    const item = data.items[index]
+    if (!item?.matched_item_id) {
+      await answerCallbackQuery(callbackQueryId, 'Строка не найдена', true)
+      return
+    }
+    item.match_confidence = 'high'
+    item.match_note = null
+  } else {
+    // Склад берём из списка, сохранённого при создании, а не из callback_data.
+    const picked = warehouses[index]
+    if (!picked) {
+      await answerCallbackQuery(callbackQueryId, 'Склад не найден', true)
+      return
+    }
+    warehouseId = picked.id
+  }
+  await updateInvoiceSession(supabase, sessionId, { parsed_data: data, warehouse_location_id: warehouseId })
+  await answerCallbackQuery(callbackQueryId, 'Готово')
+  if (!messageId) return
+  await callTelegram('editMessageText', {
+    chat_id: String(chatId),
+    message_id: messageId,
+    text: ordaTelegramFrame(buildInvoiceConfirmationText(data.items, data.invoice, warehouses.find((w) => w.id === warehouseId)?.name || 'склад')),
+    parse_mode: 'HTML',
+    reply_markup: invoiceKeyboard(sessionId, data.items, warehouses, warehouseId),
+  }).catch(() => null) // повторное нажатие того же склада: «message is not modified»
 }
 
 async function handleInvoiceConfirm(
@@ -1211,15 +1320,20 @@ async function handleInvoiceConfirm(
     return
   }
 
-  const sessionData = session.parsed_data as { invoice: any; items: any[] }
-  const matchedItems = (sessionData.items || []).filter((it: any) => it.matched_item_id)
+  const sessionData = session.parsed_data as { invoice: any; items: any[]; warehouses?: InvoiceWarehouse[] }
+  const matchedItems = (sessionData.items || []).filter(isConfidentMatch)
 
   if (matchedItems.length === 0) {
     await answerCallbackQuery(callbackQueryId, 'Нет сопоставленных товаров для приёмки', true)
     return
   }
 
-  await answerCallbackQuery(callbackQueryId, 'Создаю приёмку...')
+  // Занимаем сессию до проведения: двойное нажатие иначе оприходовало бы товар дважды.
+  if (!(await claimInvoiceSession(supabase, sessionId))) {
+    await answerCallbackQuery(callbackQueryId, 'Приёмка уже создаётся', true)
+    return
+  }
+  await answerCallbackQuery(callbackQueryId, 'Создаю приёмку...').catch(() => null)
 
   const today = todayISO()
   const receipt = await postInventoryReceipt(supabase, {
@@ -1235,6 +1349,10 @@ async function handleInvoiceConfirm(
       unit_cost: it.unit_cost || 0,
       comment: it.invoice_name !== it.matched_item_name ? `Из накладной: «${it.invoice_name}»` : null,
     })),
+  }).catch(async (error: any) => {
+    // Приёмка не прошла — возвращаем кнопки, чтобы можно было повторить.
+    await updateInvoiceSession(supabase, sessionId, { status: 'pending' }).catch(() => null)
+    throw error
   })
 
   // Save learned name mappings for matched items (global scope — Telegram doesn't know supplier).
@@ -1276,7 +1394,9 @@ async function handleInvoiceConfirm(
     `<b>✅ Приёмка создана!</b>\n\n` +
       `Принято товаров: <b>${matchedItems.length}</b>\n` +
       `Сумма: <b>${totalAmount.toLocaleString('ru-RU')} ₸</b>\n` +
-      `Склад: <b>${session.warehouse_location_id}</b>\n\n` +
+      `Склад: <b>${sessionData.warehouses?.find((w) => w.id === session.warehouse_location_id)?.name || '—'}</b>\n\n` +
+      (matchedItems.length < sessionData.items.length ? `⚠️ Не вошло строк: <b>${sessionData.items.length - matchedItems.length}</b>, добавьте их на сайте.\n` : '') +
+      `Поставщик, оплата и сроки годности через бота не записываются.\n` +
       `<i>Остатки обновлены. Проверьте раздел «Магазин → Приёмки» на сайте.</i>`,
   )
 }
@@ -3245,6 +3365,37 @@ export async function POST(req: Request) {
         return json({ ok: true })
       }
 
+      // Invoice: подтвердить сомнительную строку / выбрать склад
+      const invoiceEditMatch = callbackData.match(/^invoice:([0-9a-f-]+):(ok|wh):(\d+)$/i)
+      if (invoiceEditMatch) {
+        await handleInvoiceEdit(callbackQueryId, chatId ?? 0, messageId, telegramUserId, invoiceEditMatch[1], invoiceEditMatch[2] as 'ok' | 'wh', Number(invoiceEditMatch[3])).catch(async (error: any) => {
+          if (chatId) await sendTelegramText(chatId, `❌ Ошибка: ${error?.message || 'Не удалось обработать запрос'}`).catch(() => null)
+        })
+        return json({ ok: true })
+      }
+
+      // Фото без подписи: человек выбрал, накладная это или расход.
+      const photoKindMatch = callbackData.match(/^photo:(\d+):(inv|exp)$/)
+      if (photoKindMatch && chatId) {
+        await answerCallbackQuery(callbackQueryId, 'Принято').catch(() => null)
+        const botUser = await identifyBotUser(telegramUserId)
+        if (!canUseFinance(botUser.role)) { await sendTelegramText(chatId, '⛔ Нет доступа.'); return json({ ok: true }) }
+        const key = `photo_kind_${chatId}_${photoKindMatch[1]}`
+        // Удаление с возвратом строки — оно же защита от двойного нажатия.
+        const { data: savedRows } = await supabase.from('telegram_chat_history').delete().eq('chat_id', key).select('history')
+        const fileId = String((savedRows as any)?.[0]?.history?.[0]?.content || '')
+        if (!fileId) { await sendTelegramText(chatId, 'Фото уже обработано. Отправьте его ещё раз.'); return json({ ok: true }) }
+        if (messageId) await clearCallbackButtons(chatId, messageId).catch(() => null)
+        if (photoKindMatch[2] === 'inv') {
+          await handleInvoicePhoto(Number(chatId), Number(photoKindMatch[1]), telegramUserId, fileId, botUser).catch(async (error: any) => {
+            await sendTelegramText(chatId, `❌ Ошибка при обработке накладной: ${error?.message || 'Неизвестная ошибка'}`).catch(() => null)
+          })
+        } else {
+          await handleExpensePhoto(chatId, fileId, botUser)
+        }
+        return json({ ok: true })
+      }
+
       // Invoice confirm / cancel
       const invoiceMatch = callbackData.match(/^invoice:([0-9a-f-]+):(confirm|cancel)$/i)
       if (invoiceMatch) {
@@ -3508,67 +3659,29 @@ export async function POST(req: Request) {
       const photos = update.message.photo
       const bestPhoto = photos[photos.length - 1]
 
-      // По умолчанию — распознавание чека (расход).
-      // Если caption явно "накладная/invoice" → invoice mode.
+      // Подпись решает сразу; без неё спрашиваем кнопками.
       const isInvoice = /накладная|invoice|поставщик|товар|приход/i.test(caption)
-      const isExpenseReceipt = !isInvoice
-      if (isExpenseReceipt) {
-        const apiKey = process.env.OPENAI_API_KEY
-        const botToken = process.env.TELEGRAM_BOT_TOKEN || ''
-        if (!apiKey) { await sendTelegramText(chatId, '⚠️ OpenAI API не настроен.'); return json({ ok: true }) }
-
-        const processingMsg = await callTelegram('sendMessage', { chat_id: String(chatId), text: '🧾 Читаю чек...', parse_mode: 'HTML' }).catch(() => null)
-        const processingId = processingMsg?.result?.message_id ?? null
-        const editMsg = async (text: string) => {
-          if (processingId) await callTelegram('editMessageText', { chat_id: String(chatId), message_id: processingId, text, parse_mode: 'HTML' }).catch(() => sendTelegramText(chatId, text))
-          else await sendTelegramText(chatId, text)
-        }
-
-        try {
-          const fileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${bestPhoto.file_id}`)
-          const fileData = await fileRes.json()
-          const filePath = fileData?.result?.file_path
-          if (!filePath) { await editMsg('❌ Не удалось скачать фото.'); return json({ ok: true }) }
-
-          const imgRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`)
-          const imgBuffer = await imgRes.arrayBuffer()
-          const base64 = Buffer.from(imgBuffer).toString('base64')
-          const imageDataUrl = `data:image/jpeg;base64,${base64}`
-
-          const today = todayISO()
-          const parsed = await parseExpenseFromImage(imageDataUrl, apiKey, today)
-          if (!parsed) { await editMsg('❌ Не удалось распознать чек. Попробуй другое фото.'); return json({ ok: true }) }
-          await logAiUsageSafe(supabase, {
-            endpoint: '/api/telegram/webhook:expense-receipt-image',
-            model: 'gpt-4o',
-            payload: { chatId: String(chatId), amount: parsed.amount, category: parsed.category },
-          })
-
-          // Изоляция: кнопки выбора точки строятся из companies. Без фильтра по орг
-          // бот показывал список всех клиентов SaaS и позволял записать расход в чужую точку.
-          const photoCompanyIds = await botCompanyScope(botUser)
-          // Закрытая точка — только история: записать в неё новый расход нельзя.
-          let photoCompaniesQuery = supabase.from('companies').select('id, name').is('archived_at', null)
-          if (photoCompanyIds) photoCompaniesQuery = photoCompaniesQuery.in('id', photoCompanyIds)
-          const { data: companiesData } = await photoCompaniesQuery
-          const companiesList = (companiesData || []) as Array<{ id: string; name: string }>
-          if (companiesList.length === 0) { await editMsg('⚠️ У вашей организации нет точек — некуда записать расход.'); return json({ ok: true }) }
-          const session = { parsed, companies: companiesList, selectedCompanyId: companiesList[0]?.id || null }
-          await supabase.from('telegram_chat_history').upsert({ chat_id: `pdf_expense_${chatId}`, history: [{ content: JSON.stringify(session) }], updated_at: new Date().toISOString() })
-
-          const payMethod = parsed.payment_method === 'kaspi' ? 'Безналичный' : parsed.payment_method === 'card' ? 'Карта' : 'Наличные'
-          const companyButtons = companiesList.map((c) => [{ text: (c.id === session.selectedCompanyId ? '✅ ' : '') + c.name, callback_data: `pdf_company_${chatId}_${c.id}` }])
-          const confirmText = [`🧾 <b>Распознан чек</b>`, ``, `💰 Сумма: <b>${parsed.amount.toLocaleString('ru-RU')} ₸</b>`, `📁 Категория: <b>${parsed.category}</b>`, `📅 Дата: <b>${parsed.date}</b>`, `💳 Оплата: <b>${payMethod}</b>`, parsed.vendor ? `🏪 ${parsed.vendor}` : '', parsed.comment ? `📝 ${parsed.comment}` : '', ``, `Выбери точку:`].filter(Boolean).join('\n')
-          await callTelegram('editMessageText', { chat_id: String(chatId), message_id: processingId, text: confirmText, parse_mode: 'HTML', reply_markup: { inline_keyboard: [...companyButtons, [{ text: '✅ Добавить в расходы', callback_data: `pdf_confirm_${chatId}` }, { text: '❌ Отмена', callback_data: `pdf_cancel_${chatId}` }]] } }).catch(() => null)
-        } catch (e: any) {
-          await editMsg(`❌ Ошибка: ${e?.message || 'Неизвестная ошибка'}`)
-        }
+      if (!isInvoice && /чек|расход|оплат|квитанц/i.test(caption)) {
+        await handleExpensePhoto(chatId, bestPhoto.file_id, botUser)
+        return json({ ok: true })
+      }
+      if (!isInvoice) {
+        // Без подписи не гадаем: накладная меняет остатки, чек — расходы.
+        await supabase.from('telegram_chat_history').upsert({ chat_id: `photo_kind_${chatId}_${messageId}`, history: [{ content: bestPhoto.file_id }], updated_at: new Date().toISOString() })
+        await callTelegram('sendMessage', {
+          chat_id: String(chatId),
+          text: 'Что на фото?',
+          reply_markup: { inline_keyboard: [[
+            { text: '📦 Накладная', callback_data: `photo:${messageId}:inv` },
+            { text: '🧾 Чек, расход', callback_data: `photo:${messageId}:exp` },
+          ]] },
+        })
         return json({ ok: true })
       }
 
       // Default: invoice scanning
       try {
-        await handleInvoicePhoto(Number(chatId), messageId, telegramUserId, bestPhoto.file_id, botOrgScope(botUser))
+        await handleInvoicePhoto(Number(chatId), messageId, telegramUserId, bestPhoto.file_id, botUser)
       } catch (error: any) {
         await sendTelegramText(chatId, `❌ Ошибка при обработке накладной: ${error?.message || 'Неизвестная ошибка'}`).catch(() => null)
       }
