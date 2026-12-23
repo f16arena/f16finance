@@ -90,7 +90,7 @@ export async function GET(req: Request) {
             .select('date,company_id,shift,operator_id,cash_amount,kaspi_amount,online_amount,card_amount')
             .gte('date', from)
             .lte('date', to)
-          if (companyIds.length > 0) q = q.in('company_id', companyIds)
+          if (scope.allowedCompanyIds) q = q.in('company_id', companyIds)
           return q.order('date', { ascending: true }).order('id', { ascending: true }).range(rangeFrom, rangeTo)
         },
         { maxPages: 100 },
@@ -101,7 +101,7 @@ export async function GET(req: Request) {
         .select('operator_id,kind,amount')
         .gte('date', from)
         .lte('date', to)
-      if (allowedOperatorIds.length > 0) adjustmentsQuery = adjustmentsQuery.in('operator_id', allowedOperatorIds)
+      if (operatorIds) adjustmentsQuery = adjustmentsQuery.in('operator_id', allowedOperatorIds)
 
       let debtsQuery = supabase
         .from('debts')
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
         .eq('status', 'active')
         .gte('week_start', from)
         .lte('week_start', to)
-      if (allowedOperatorIds.length > 0) debtsQuery = debtsQuery.in('operator_id', allowedOperatorIds)
+      if (operatorIds) debtsQuery = debtsQuery.in('operator_id', allowedOperatorIds)
 
       const [incomesRes, adjRes, debtsRes] = await Promise.all([incomesQuery, adjustmentsQuery, debtsQuery])
       if (incomesRes.error) throw incomesRes.error

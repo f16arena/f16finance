@@ -20,6 +20,8 @@ function resolveFile(base) {
 }
 
 export async function resolve(specifier, context, next) {
+  // Маркер Next «только сервер»: пакета в node_modules нет, в тестах он пустой.
+  if (specifier === 'server-only') return { url: 'data:text/javascript,', shortCircuit: true }
   // Алиас @/ → корень проекта
   if (specifier.startsWith('@/')) {
     const target = resolveFile(path.join(root, specifier.slice(2)))

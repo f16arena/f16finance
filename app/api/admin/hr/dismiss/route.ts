@@ -8,12 +8,12 @@ import {
   listOrganizationStaffIds,
 } from '@/lib/server/organizations'
 import { writeAuditLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/capabilities'
+import { isOwnerActor, requireCapability } from '@/lib/server/capabilities'
 import { createRequestSupabaseClient, getRequestAccessContext } from '@/lib/server/request-auth'
 import { requireAddon } from '@/lib/server/entitlements'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
 import { isTelegramConfigured, sendTelegram } from '@/lib/server/telegram'
-import { findAuthUserIdByEmail } from '@/lib/server/staff-auth-users'
+import { findOwnStaffAuthUserId } from '@/lib/server/staff-auth-users'
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status })
@@ -127,7 +127,11 @@ async function dismissStaff(ctx: DismissContext, id: string): Promise<string> {
   }
 
   // Полная блокировка: ban + signOut.
-  const staffUserId = await findAuthUserIdByEmail(supabase, (staffRow as any)?.email)
+  const staffUserId = await findOwnStaffAuthUserId(supabase, {
+    email: (staffRow as any)?.email,
+    staffId: id,
+    organizationId: ctx.activeOrganizationId,
+  })
   if (staffUserId) {
     try {
       await (supabase as any).auth.admin.updateUserById(staffUserId, { ban_duration: '876000h' })
@@ -282,6 +286,15 @@ export async function POST(req: Request) {
         if (pairedInScope) {
           pairedTarget = { kind: paired.kind, id: paired.id, name: paired.name }
         }
+      }
+    }
+
+    const staffTargetIds = [kind === 'staff' ? id : null, pairedTarget?.kind === 'staff' ? pairedTarget.id : null].filter(Boolean) as string[]
+    if (staffTargetIds.length > 0 && !isOwnerActor(access)) {
+      const { data: targets, error: targetsError } = await supabase.from('staff').select('role').in('id', staffTargetIds)
+      if (targetsError) throw targetsError
+      if ((targets || []).some((row: any) => String(row.role || '') === 'owner')) {
+        return json({ error: 'Уволить владельца может только владелец' }, 403)
       }
     }
 

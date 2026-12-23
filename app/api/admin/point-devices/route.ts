@@ -292,10 +292,11 @@ export async function POST(request: Request) {
       deleteProject: 'point-devices.delete',
     }
     const capabilityForAction = actionCapMap[body.action]
-    if (capabilityForAction) {
-      const denied = await requireCapability(access, capabilityForAction)
-      if (denied) return denied as any
-    }
+    // Неизвестное действие — отказ: последняя ветка ниже удаляет проект, и без
+    // этой проверки опечатка в action удаляла его, да ещё и без права.
+    if (!capabilityForAction) return badRequest('Неизвестное действие')
+    const denied = await requireCapability(access, capabilityForAction)
+    if (denied) return denied as any
     const companyScope = await resolveCompanyScope({
       activeOrganizationId: access.activeOrganization?.id || null,
       isSuperAdmin: access.isSuperAdmin,

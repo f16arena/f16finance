@@ -1,6 +1,6 @@
 /**
  * Единый календарь — агрегатор событий за период:
- * - Смены (scheduled_shifts / point_shifts)
+ * - Смены (shifts — расписание, point_shifts — открытые на кассе)
  * - Дни рождения операторов (operator_profiles.birth_date)
  * - Праздники РК (kz_holidays)
  * - Объявления / закрепления (team_chat_messages)
@@ -10,7 +10,10 @@
 
 import { NextResponse } from 'next/server'
 import { getRequestAccessContext } from '@/lib/server/request-auth'
-import { listOrganizationOperatorIds } from '@/lib/server/organizations'
+import { addDaysISO } from '@/lib/core/date'
+import { buildShiftEvents } from '@/lib/domain/calendar-shifts'
+import { describeError, writeSystemErrorLogSafe } from '@/lib/server/audit'
+import { listOrganizationOperatorIds, resolveCompanyScope } from '@/lib/server/organizations'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
 
 export const runtime = 'nodejs'
@@ -101,25 +104,54 @@ export async function GET(request: Request) {
     }
   }
 
-  // 3. Смены — берём из shift_responses (расписание) если оно есть, или из point_shifts
-  let shiftsQuery = supabase
-    .from('shift_responses')
-    .select('id, shift_date, shift_type, operator_id, status, operator_name')
-    .gte('shift_date', from)
-    .lte('shift_date', to)
-  if (operatorId) shiftsQuery = shiftsQuery.eq('operator_id', operatorId)
-  if (allowedOperatorIds) shiftsQuery = shiftsQuery.in('operator_id', allowedOperatorIds)
-  const { data: shifts } = await shiftsQuery
-  for (const s of shifts || []) {
-    const isNight = (s as any).shift_type === 'night'
-    events.push({
-      date: String((s as any).shift_date).slice(0, 10),
-      type: 'shift',
-      title: isNight ? '🌙 Ночь' : '☀️ День',
-      subtitle: (s as any).operator_name || null,
-      color: isNight ? '#5F8CFF' : '#FFB36B',
-      meta: { shiftId: (s as any).id, status: (s as any).status, operatorId: (s as any).operator_id },
-    })
+  // 3. Смены: расписание (shifts) плюс фактически открытые (point_shifts), если
+  // на этот день и смену расписания у точки нет.
+  const { allowedCompanyIds } = await resolveCompanyScope({
+    activeOrganizationId: orgId,
+    isSuperAdmin: access.isSuperAdmin,
+    companyRestriction: access.companyRestriction,
+  })
+  if (!allowedCompanyIds || allowedCompanyIds.length > 0) {
+    let plannedQuery = supabase
+      .from('shifts')
+      .select('id, date, shift_type, company_id, operator_id, operator_name')
+      .gte('date', from)
+      .lte('date', to)
+      .order('date', { ascending: true })
+    // Ночная смена, открытая после полуночи, относится к прошлому дню — берём сутки с запасом.
+    let actualQuery = supabase
+      .from('point_shifts')
+      .select('id, opened_at, shift_type, status, company_id')
+      .gte('opened_at', `${from}T00:00:00+05:00`)
+      .lte('opened_at', `${addDaysISO(to, 1)}T12:00:00+05:00`)
+      .order('opened_at', { ascending: true })
+    let companiesQuery = supabase.from('companies').select('id, name')
+    if (operatorId) plannedQuery = plannedQuery.eq('operator_id', operatorId)
+    if (allowedCompanyIds) {
+      plannedQuery = plannedQuery.in('company_id', allowedCompanyIds)
+      actualQuery = actualQuery.in('company_id', allowedCompanyIds)
+      companiesQuery = companiesQuery.in('id', allowedCompanyIds)
+    }
+    const [planned, actual, companies] = await Promise.all([
+      plannedQuery,
+      // В открытых сменах нет оператора: под фильтр по человеку они не подходят.
+      operatorId ? Promise.resolve({ data: [], error: null }) : actualQuery,
+      companiesQuery,
+    ])
+    // Раньше ошибка здесь терялась, и календарь молча жил без смен.
+    const failed = planned.error || actual.error || companies.error
+    if (failed) {
+      await writeSystemErrorLogSafe({ scope: 'server', area: 'api/calendar:shifts', message: describeError(failed) })
+    }
+    events.push(
+      ...buildShiftEvents({
+        from,
+        to,
+        planned: (planned.data || []) as any[],
+        actual: (actual.data || []) as any[],
+        companyNames: new Map(((companies.data || []) as any[]).map((c) => [String(c.id), String(c.name || '')])),
+      }),
+    )
   }
 
   // 4. Объявления — последние 10

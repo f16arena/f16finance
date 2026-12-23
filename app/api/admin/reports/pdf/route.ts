@@ -7,7 +7,7 @@ import { renderFinReportHTML, PDF_OPTIONS as FIN_OPTIONS } from '@/lib/reports/o
 import { renderTableHTML, PDF_OPTIONS as TABLE_OPTIONS } from '@/lib/reports/orda-table-pdf'
 import { renderPremiumHTML, PDF_OPTIONS as PREMIUM_OPTIONS } from '@/lib/reports/orda-premium-pdf'
 import { renderPnlHTML, PDF_OPTIONS as PNL_OPTIONS } from '@/lib/reports/orda-pnl-pdf'
-import { pdfChromiumArgs } from '@/lib/server/pdf-chromium'
+import { lockDownPdfPage, pdfChromiumArgs } from '@/lib/server/pdf-chromium'
 
 // Единый рендер PDF из переданных клиентом данных: финансовый отчёт или таблица.
 export const maxDuration = 60
@@ -59,6 +59,7 @@ export async function POST(req: Request) {
       headless: true,
     })
     const page = await browser.newPage()
+    await lockDownPdfPage(page)
     await page.setContent(html, { waitUntil: 'load', timeout: 30_000 })
     try { await page.evaluate(() => (document as any).fonts?.ready) } catch { /* шрифты не критичны */ }
 

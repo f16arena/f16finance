@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 
 import { getPublicAppUrl } from '@/lib/core/app-url'
 import { writeAuditLog, writeNotificationLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/capabilities'
+import { isOwnerActor, requireCapability } from '@/lib/server/capabilities'
+import { findOwnStaffAuthUserId, isStaffEmailTaken } from '@/lib/server/staff-auth-users'
 import {
   ensureOrganizationStaffAccess,
   listOrganizationStaffIds,
@@ -360,6 +361,19 @@ export async function POST(req: Request) {
       name: resolved.fullName || resolved.staff.short_name || email,
     }
 
+    // Аккаунты входа общие на все организации: адрес в карточке ещё не значит,
+    // что вход принадлежит этому сотруднику.
+    const ownUserId = existingUser
+      ? await findOwnStaffAuthUserId(supabase, {
+          email,
+          staffId: String(resolved.staff.id),
+          organizationId: access.activeOrganization?.id || null,
+        })
+      : null
+    if (existingUser && ownUserId !== existingUser.id) {
+      return json({ error: 'Этим email уже входит другой человек. Укажите сотруднику его собственный адрес.', code: 'email_in_use' }, 409)
+    }
+
     if (body.action === 'inviteStaffAccount') {
       if (!existingUser) {
         const invite = await supabase.auth.admin.inviteUserByEmail(email, {
@@ -427,9 +441,22 @@ export async function POST(req: Request) {
     }
 
     if (body.action === 'changeEmail') {
+      if (!isOwnerActor(access)) {
+        return json({ error: 'Менять логин сотрудника может только владелец', reason: 'owner-only' }, 403)
+      }
       const newEmail = body.newEmail?.trim()?.toLowerCase()
       if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
         return json({ error: 'Некорректный email' }, 400)
+      }
+
+      if (await isStaffEmailTaken(supabase, newEmail, String(resolved.staff.id))) {
+        return json({ error: 'Этот email уже указан у другого сотрудника' }, 409)
+      }
+
+      // Адрес уже занят чьим-то входом (оператор, гость, другая организация) —
+      // проверяем до записи, иначе карточка получила бы чужой аккаунт.
+      if (newEmail !== email && usersData.users.some((item) => item.email?.toLowerCase() === newEmail)) {
+        return json({ error: 'Этим email уже входит другой человек', code: 'email_in_use' }, 409)
       }
 
       // Update staff table
@@ -440,12 +467,8 @@ export async function POST(req: Request) {
       if (updateStaffError) throw updateStaffError
 
       // Update auth user if exists
-      const { data: usersDataCE, error: usersErrorCE } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 })
-      if (usersErrorCE) throw usersErrorCE
-
-      const existingUserCE = usersDataCE.users.find((u) => u.email?.toLowerCase() === resolved.email) || null
-      if (existingUserCE) {
-        const { error: updateAuthError } = await supabase.auth.admin.updateUserById(existingUserCE.id, {
+      if (ownUserId) {
+        const { error: updateAuthError } = await supabase.auth.admin.updateUserById(ownUserId, {
           email: newEmail,
         })
         if (updateAuthError) throw updateAuthError

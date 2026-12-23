@@ -4,7 +4,7 @@ import { runCopilotForTelegram } from '@/lib/ai/copilot'
 import { logAiUsageSafe } from '@/lib/ai/usage-tracker'
 import { getOperatorDisplayName } from '@/lib/core/operator-name'
 import { getStaffRoleLabel } from '@/lib/core/access'
-import { writeAuditLog, writeNotificationLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
+import { describeError, writeAuditLog, writeNotificationLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requiredEnv } from '@/lib/server/env'
 import { handleExamAnswer, handleExamTextAnswer } from '@/lib/server/operator-exams'
 import { safeEqual } from '@/lib/server/safe-equal'
@@ -42,7 +42,7 @@ import { SITE_CONTEXT } from '@/lib/ai/site-context'
 import { assembleSystemPrompt, wrapDataBlock } from '@/lib/ai/prompts'
 import { escapeTelegramHtml, ordaTelegramFrame } from '@/lib/telegram/message-kit'
 import { sendTelegramMessage } from '@/lib/telegram/send'
-import { extractTextFromPdf, parseExpenseFromText, parseExpenseFromImage } from '@/lib/server/expense-receipt-parser'
+import { parseExpenseFromImage, parseExpenseFromPdf } from '@/lib/server/expense-receipt-parser'
 import { getOperatorSalarySnapshot, buildSalaryTelegramMessage } from '@/lib/server/services/salary'
 import { findOperatorByKey } from '@/lib/server/repositories/salary'
 import { mondayOfISO } from '@/lib/core/date'
@@ -3713,7 +3713,6 @@ export async function POST(req: Request) {
         const botToken = process.env.TELEGRAM_BOT_TOKEN || ''
         if (!apiKey) { await sendTelegramText(chatId, '⚠️ OpenAI API не настроен.'); return json({ ok: true }) }
 
-        // PDF: извлекаем текст через pdf-parse и отдаём в receipt parser.
         const processingMsg = await callTelegram('sendMessage', {
           chat_id: String(chatId),
           text: '📄 Читаю PDF...',
@@ -3734,18 +3733,8 @@ export async function POST(req: Request) {
           const pdfRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`)
           const pdfBuffer = Buffer.from(await pdfRes.arrayBuffer())
 
-          // Извлекаем текст из PDF (pdf-parse v2 — class-based API)
-          const { PDFParse } = await import('pdf-parse')
-          const parser = new PDFParse({ data: new Uint8Array(pdfBuffer) })
-          const textResult = await parser.getText()
-          await parser.destroy().catch(() => null)
-          const pdfText = String(textResult?.text || '').trim()
-          if (!pdfText) { await editMsg('❌ В PDF нет извлекаемого текста (возможно скан без OCR).\n\nПопробуй сделать скрин первой страницы и прислать как фото.'); return json({ ok: true }) }
-
-          // Парсим текст через receipt parser
-          const { parseExpenseFromText } = await import('@/lib/server/expense-receipt-parser')
           const today = todayISO()
-          const parsedExpense = await parseExpenseFromText(pdfText, apiKey, today)
+          const parsedExpense = await parseExpenseFromPdf(pdfBuffer, apiKey, today)
           if (!parsedExpense) { await editMsg('❌ Не удалось распознать чек в PDF. Попробуй фото.'); return json({ ok: true }) }
 
           await logAiUsageSafe(supabase, {
@@ -3769,6 +3758,7 @@ export async function POST(req: Request) {
           const confirmText = [`📄 <b>Распознан PDF-чек</b>`, ``, `💰 Сумма: <b>${parsedExpense.amount.toLocaleString('ru-RU')} ₸</b>`, `📁 Категория: <b>${parsedExpense.category}</b>`, `📅 Дата: <b>${parsedExpense.date}</b>`, `💳 Оплата: <b>${payMethod}</b>`, parsedExpense.vendor ? `🏪 ${parsedExpense.vendor}` : '', parsedExpense.comment ? `📝 ${parsedExpense.comment}` : '', ``, `Выбери точку:`].filter(Boolean).join('\n')
           await callTelegram('editMessageText', { chat_id: String(chatId), message_id: processingId, text: confirmText, parse_mode: 'HTML', reply_markup: { inline_keyboard: [...companyButtons, [{ text: '✅ Добавить в расходы', callback_data: `pdf_confirm_${chatId}` }, { text: '❌ Отмена', callback_data: `pdf_cancel_${chatId}` }]] } }).catch(() => null)
         } catch (e: any) {
+          await writeSystemErrorLogSafe({ scope: 'server', area: 'api/telegram/webhook:expense-pdf', message: describeError(e) })
           await editMsg(`❌ Ошибка чтения PDF: ${e?.message || 'неизвестная'}`)
         }
         return json({ ok: true })

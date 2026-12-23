@@ -1,6 +1,6 @@
 /**
- * PDF receipt parser for expense entry via Telegram bot.
- * Extracts expense details from PDF text using GPT-4o.
+ * Чек или квитанция из Telegram (фото или PDF) → расход.
+ * PDF читает сам ИИ: библиотека pdf-parse на сервере не запускается.
  */
 
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions'
@@ -23,48 +23,30 @@ const KNOWN_CATEGORIES = [
   'Кофе / расходники', 'FoodMaster', 'Списание / брак', 'Прочее',
 ]
 
-export async function parseExpenseFromText(text: string, apiKey: string, today: string): Promise<ParsedExpense | null> {
-  const prompt = `Ты — финансовый аналитик. Тебе дан текст из PDF-чека или квитанции.
-
-Извлеки данные и верни строго JSON (без markdown, без пояснений):
-{
-  "amount": <число, общая сумма к оплате>,
-  "payment_method": "cash" | "kaspi" | "card" | "unknown",
-  "category": "<одна из категорий ниже или придумай подходящую>",
-  "date": "<YYYY-MM-DD, дата из чека или если нет — ${today}>",
-  "vendor": "<название организации/поставщика или null>",
-  "comment": "<краткое описание что куплено/оплачено, 1-2 предложения или null>"
-}
-
-Категории (выбери наиболее подходящую):
-${KNOWN_CATEGORIES.join(', ')}
-
-Текст чека:
-${text.slice(0, 3000)}`
-
+/** Ответ ИИ → расход; null, если суммы нет: сохранять расход «0 ₸» нельзя. */
+export function normalizeParsedExpense(raw: string, today: string): ParsedExpense | null {
+  let data: any
   try {
-    const res = await fetch(OPENAI_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        max_completion_tokens: 400,
-        ...((process.env.OPENAI_MODEL || 'gpt-4o-mini').startsWith('gpt-5') ? { reasoning_effort: 'low' } : { temperature: 0 }),
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    })
-    const data = await res.json()
-    const raw = data?.choices?.[0]?.message?.content?.trim() || ''
-    const json = JSON.parse(raw.replace(/```json|```/g, '').trim())
-    return { ...json, raw_text: text.slice(0, 500) }
+    data = JSON.parse(raw.replace(/```json|```/g, '').trim())
   } catch {
     return null
   }
+  const amount = typeof data?.amount === 'number' ? data.amount : Number(String(data?.amount ?? '').replace(/[\s\u00a0₸]/g, '').replace(',', '.'))
+  if (!Number.isFinite(amount) || amount <= 0) return null
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  return {
+    amount,
+    payment_method: ['cash', 'kaspi', 'card'].includes(data.payment_method) ? data.payment_method : 'unknown',
+    category: text(data.category) || 'Прочее',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(data.date || '')) ? data.date : today,
+    vendor: text(data.vendor),
+    comment: text(data.comment),
+    raw_text: '',
+  }
 }
 
-// Parse expense receipt from photo using GPT-4o vision
-export async function parseExpenseFromImage(imageDataUrl: string, apiKey: string, today: string): Promise<ParsedExpense | null> {
-  const prompt = `Ты — финансовый аналитик. На фото — чек или квитанция об оплате.
+function receiptPrompt(today: string) {
+  return `Ты — финансовый аналитик. Перед тобой чек или квитанция об оплате.
 
 Извлеки данные и верни строго JSON (без markdown):
 {
@@ -77,75 +59,33 @@ export async function parseExpenseFromImage(imageDataUrl: string, apiKey: string
 }
 
 Категории: ${KNOWN_CATEGORIES.join(', ')}`
-
-  try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: 'gpt-4o',
-        max_completion_tokens: 400,
-        temperature: 0,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: imageDataUrl, detail: 'high' } },
-          ],
-        }],
-      }),
-    })
-    const data = await res.json()
-    const raw = data?.choices?.[0]?.message?.content?.trim() || ''
-    const json = JSON.parse(raw.replace(/```json|```/g, '').trim())
-    return { ...json, raw_text: '' }
-  } catch { return null }
 }
 
-export function extractTextFromPdf(buffer: ArrayBuffer): string {
-  const buf = Buffer.from(buffer)
-  const str = buf.toString('binary')
-  const texts: string[] = []
+async function askReceipt(model: string, file: Record<string, unknown>, apiKey: string, today: string): Promise<ParsedExpense | null> {
+  const res = await fetch(OPENAI_API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      // У gpt-5 в этот же лимит входят размышления: при 400 ответ приходил пустым.
+      ...(model.startsWith('gpt-5') ? { max_completion_tokens: 2000, reasoning_effort: 'low' } : { max_completion_tokens: 400, temperature: 0 }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: receiptPrompt(today) }, file] }],
+    }),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error?.message || `ИИ ответил ${res.status}`)
+  return normalizeParsedExpense(String(data?.choices?.[0]?.message?.content || ''), today)
+}
 
-  // Extract text from PDF BT...ET blocks (standard text streams)
-  const btEtRegex = /BT\s*([\s\S]*?)ET/g
-  let btMatch
-  while ((btMatch = btEtRegex.exec(str)) !== null) {
-    const block = btMatch[1]
-    // Tj operator: (text) Tj
-    const tjRegex = /\(([^)\\]*(?:\\.[^)\\]*)*)\)\s*Tj/g
-    let m
-    while ((m = tjRegex.exec(block)) !== null) {
-      const decoded = m[1]
-        .replace(/\\n/g, '\n').replace(/\\r/g, ' ').replace(/\\t/g, ' ')
-        .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)))
-        .replace(/\\(.)/g, '$1')
-      if (decoded.trim()) texts.push(decoded.trim())
-    }
-    // TJ operator: [(text) ...] TJ
-    const tjArrRegex = /\[((?:[^[\]]*|\[[^\]]*\])*)\]\s*TJ/g
-    while ((m = tjArrRegex.exec(block)) !== null) {
-      const inner = m[1]
-      const strParts = /\(([^)\\]*(?:\\.[^)\\]*)*)\)/g
-      let sm
-      while ((sm = strParts.exec(inner)) !== null) {
-        const part = sm[1].replace(/\\(.)/g, '$1').trim()
-        if (part) texts.push(part)
-      }
-    }
+export async function parseExpenseFromPdf(pdf: Buffer, apiKey: string, today: string): Promise<ParsedExpense | null> {
+  const file = { type: 'file', file: { filename: 'receipt.pdf', file_data: `data:application/pdf;base64,${pdf.toString('base64')}` } }
+  return askReceipt(process.env.OPENAI_MODEL || 'gpt-4o-mini', file, apiKey, today)
+}
+
+export async function parseExpenseFromImage(imageDataUrl: string, apiKey: string, today: string): Promise<ParsedExpense | null> {
+  try {
+    return await askReceipt('gpt-4o', { type: 'image_url', image_url: { url: imageDataUrl, detail: 'high' } }, apiKey, today)
+  } catch {
+    return null
   }
-
-  // Fallback: extract readable ASCII sequences if nothing found
-  if (texts.length === 0) {
-    const readableRegex = /[\x20-\x7E]{6,}/g
-    let m
-    while ((m = readableRegex.exec(str)) !== null) {
-      const chunk = m[0].trim()
-      if (chunk && !chunk.startsWith('/') && !chunk.startsWith('stream')) {
-        texts.push(chunk)
-      }
-    }
-  }
-
-  return texts.join(' ').replace(/\s+/g, ' ').trim()
 }

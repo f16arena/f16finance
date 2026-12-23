@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { cleanRows } from '@/lib/server/rich-html'
+
 import { requireOperator } from '@/lib/server/operator-context'
 import { resolveCompanyOrganizationId } from '@/lib/server/point-devices'
 import { getCurrentOpenShift } from '@/lib/server/point-shifts'
@@ -35,7 +37,7 @@ export async function GET(request: Request) {
 
   if (error) return json({ error: 'knowledge-list-failed', detail: error.message }, 400)
 
-  const articlesArr = (articles || []) as any[]
+  const articlesArr = cleanRows(articles as any[], 'content')
 
   const { data: templates, error: templatesError } = await supabase
     .from('checklist_templates')
@@ -52,7 +54,7 @@ export async function GET(request: Request) {
     return json({ error: 'checklist-templates-load-failed', detail: templatesError.message }, 400)
   }
 
-  const templatesArr = (templates || []) as any[]
+  const templatesArr = cleanRows(templates as any[], 'description')
   const templateIds = templatesArr.map((t) => String(t.id))
 
   let itemsArr: any[] = []
@@ -67,7 +69,7 @@ export async function GET(request: Request) {
       .order('created_at', { ascending: true })
 
     if (itemsError) return json({ error: 'checklist-items-load-failed', detail: itemsError.message }, 400)
-    itemsArr = (items || []) as any[]
+    itemsArr = cleanRows(items as any[], 'description')
   }
 
   const openShift = await getCurrentOpenShift(supabase as any, companyId)

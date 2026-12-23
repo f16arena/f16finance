@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { cleanRichHtml } from '@/lib/server/rich-html'
+
 import {
   buildInterviewPlan,
   getIndustry,
@@ -559,7 +561,7 @@ export async function POST(request: Request) {
         title: article.title,
         slug: slugify(job.topic.key, companyId),
         summary: article.summary,
-        content: article.content,
+        content: cleanRichHtml(article.content),
         severity: job.topic.severity || 'normal',
         topic_key: job.topic.key,
         industry: industry.code,

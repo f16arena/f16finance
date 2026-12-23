@@ -100,8 +100,8 @@ export async function listSalaryReferenceData(
     { data: assignments, error: assignmentsError },
   ] = await Promise.all([
     scopedCompanyIds
-      ? supabase.from('companies').select('id,code,name').in('id', scopedCompanyIds)
-      : supabase.from('companies').select('id,code,name'),
+      ? supabase.from('companies').select('id,code,name,organization_id').in('id', scopedCompanyIds)
+      : supabase.from('companies').select('id,code,name,organization_id'),
     listActiveSalaryRules(supabase),
     assignmentsQuery,
   ])
@@ -146,12 +146,17 @@ export async function listSalaryReferenceData(
   let seniorityTiersData: any[] = []
   let seniorityTiersError: any = null
   {
-    const fullTierSelect = 'id,min_months,bonus_percent,is_active,effective_from'
-    const result = await supabase
-      .from('operator_salary_seniority_tiers')
-      .select(fullTierSelect)
-      .eq('is_active', true)
-      .order('min_months', { ascending: true })
+    const readTiers = (columns: string) =>
+      supabase
+        .from('operator_salary_seniority_tiers')
+        .select(columns)
+        .eq('is_active', true)
+        .order('min_months', { ascending: true })
+    let result: { data: any[] | null; error: any } = await readTiers('id,min_months,bonus_percent,is_active,effective_from,organization_id')
+    if (result.error && isOptionalSalarySchemaError(result.error)) {
+      // organization_id ещё не накатан (миграция 20261223) — ступени общие, как раньше.
+      result = await readTiers('id,min_months,bonus_percent,is_active,effective_from')
+    }
 
     if (result.error && isOptionalSalarySchemaError(result.error)) {
       // effective_from ещё не накатан — пробуем без него.

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 
 import { writeAuditLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireCapability, requireStaffCapability, isOwnerActor, canAssignStaffRole } from '@/lib/server/capabilities'
+import { isStaffEmailTaken } from '@/lib/server/staff-auth-users'
 import { createRequestSupabaseClient, getRequestAccessContext } from '@/lib/server/request-auth'
 import { resolveCompanyLimit } from '@/lib/server/entitlements'
 import { listOrganizationStaffIds } from '@/lib/server/organizations'
@@ -460,6 +461,7 @@ export async function POST(req: Request) {
             { status: 403 },
           )
         }
+        if (await isStaffEmailTaken(supabase, body.payload.email)) return badRequest('Этот email уже указан у другого сотрудника')
         const { data, error } = await supabase.from('staff').insert([
           {
             full_name: body.payload.name.trim(),
@@ -508,7 +510,7 @@ export async function POST(req: Request) {
         const newRole = body.payload.role?.trim() || 'operator'
         // Смена роли — только владелец. Не-владелец сохраняет текущую роль.
         const { data: curStaff } = await scopeOrg(
-          supabase.from('staff').select('role').eq('id', body.id),
+          supabase.from('staff').select('role, email').eq('id', body.id),
         ).single()
         const currentRole = String((curStaff as any)?.role || '')
         if (!isOwnerActor(access) && newRole !== currentRole) {
@@ -516,6 +518,10 @@ export async function POST(req: Request) {
             { error: 'Менять должность сотрудника может только владелец', reason: 'owner-only-role' },
             { status: 403 },
           )
+        }
+        const nextEmail = body.payload.email?.trim().toLowerCase() || ''
+        if (nextEmail && nextEmail !== String((curStaff as any)?.email || '').trim().toLowerCase() && (await isStaffEmailTaken(supabase, nextEmail, body.id))) {
+          return badRequest('Этот email уже указан у другого сотрудника')
         }
         const { data, error } = await scopeOrg(
           supabase

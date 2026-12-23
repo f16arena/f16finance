@@ -8,6 +8,7 @@ export type SalaryCompany = {
   id: string
   code: string | null
   name?: string | null
+  organization_id?: string | null
 }
 
 export type SalaryRule = {
@@ -51,6 +52,8 @@ export type SalarySeniorityTier = {
   bonus_percent: number
   is_active?: boolean | null
   effective_from?: string | null
+  /** Чья это надбавка; пусто — до миграции 20261223, действует на всех. */
+  organization_id?: string | null
 }
 
 export type SalaryOperatorCompanyAssignment = {
@@ -301,6 +304,17 @@ export function resolveSeniorityPercent(
 
   if (!matched) return 0
   return Math.min(15, Math.max(0, Number(matched.bonus_percent || 0)))
+}
+
+/** Надбавки за стаж организации этой точки: чужие ступени на неё не действуют. */
+export function seniorityTiersForCompany(
+  tiers: SalarySeniorityTier[] | undefined,
+  companies: SalaryCompany[],
+  companyId: string | null | undefined,
+) {
+  if (!tiers?.some((tier) => tier.organization_id)) return tiers
+  const organizationId = companies.find((company) => company.id === companyId)?.organization_id || null
+  return tiers.filter((tier) => !tier.organization_id || tier.organization_id === organizationId)
 }
 
 export function distributeAmountByWeights<T extends { key: string; weight: number }>(
@@ -637,7 +651,7 @@ export function calculateOperatorSalarySummary(params: {
       assignment,
       shiftDate: shift.date,
       operator: params.operator || null,
-      seniorityTiers: params.seniorityTiers,
+      seniorityTiers: seniorityTiersForCompany(params.seniorityTiers, params.companies, shift.companyId),
     })
 
     shifts += 1
@@ -782,7 +796,7 @@ export function calculateOperatorShiftBreakdown(params: {
       assignment,
       shiftDate: shift.date,
       operator: params.operator || null,
-      seniorityTiers: params.seniorityTiers,
+      seniorityTiers: seniorityTiersForCompany(params.seniorityTiers, params.companies, shift.companyId),
     })
 
     return {
@@ -1091,7 +1105,7 @@ export function calculateSalaryBoard(params: {
       assignment,
       shiftDate: shift.date,
       operator: operatorMap[shift.operatorId] || null,
-      seniorityTiers: params.seniorityTiers,
+      seniorityTiers: seniorityTiersForCompany(params.seniorityTiers, params.companies, shift.companyId),
     })
 
     const stat = ensureOperator(shift.operatorId)

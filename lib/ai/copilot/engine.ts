@@ -105,6 +105,16 @@ export async function runCopilot(
   }
 }
 
+/** Право на инструмент. Кнопка — такой же вход, как и текст: проверяем и там. */
+export function canUseTool(tool: Pick<CopilotTool, 'requiredCapability'>, ctx: Pick<CopilotContext, 'isSuperAdmin' | 'capabilities'>) {
+  return ctx.isSuperAdmin || tool.requiredCapability === '*' || ctx.capabilities.has(tool.requiredCapability)
+}
+
+function denyTool(tool: CopilotTool, session: CopilotSession): CopilotResponse {
+  resetToolState(session)
+  return { text: `У тебя нет права для "${tool.description}". Обратись к администратору.` }
+}
+
 async function runCopilotCore(
   input: string,
   ctx: CopilotContext,
@@ -148,9 +158,7 @@ async function runCopilotCore(
     if (!tool) {
       return { text: `Извини, действие "${llmResponse.toolCall.name}" не найдено.` }
     }
-    if (!ctx.isSuperAdmin && !ctx.capabilities.has(tool.requiredCapability)) {
-      return { text: `У тебя нет права для "${tool.description}". Обратись к администратору.` }
-    }
+    if (!canUseTool(tool, ctx)) return denyTool(tool, session)
     // АГЕНТНЫЙ МОЗГ для чтения: read-инструмент с готовыми параметрами →
     // выполняем, читаем результат, при нужде цепляем ещё, и СИНТЕЗИРУЕМ ответ.
     // Write-действия (аванс/штраф/расход и т.п.) сюда не попадают — у них своя
@@ -298,6 +306,8 @@ async function continueToolCollection(
   ctx: CopilotContext,
   session: CopilotSession,
 ): Promise<CopilotResponse> {
+  if (!canUseTool(tool, ctx)) return denyTool(tool, session)
+
   // Найти первый недостающий обязательный параметр
   const missing = tool.params.find((p) => p.required && session.collectedParams[p.name] == null)
 
@@ -406,6 +416,7 @@ async function executeTool(
   ctx: CopilotContext,
   session: CopilotSession,
 ): Promise<CopilotResponse> {
+  if (!canUseTool(tool, ctx)) return denyTool(tool, session)
   try {
     const params = session.collectedParams
     // Авто-ретрай при transient ошибках (network/timeout/temporary db).
@@ -437,7 +448,7 @@ async function executeTool(
     if (queue.length > 0) {
       const next = queue[0]
       const nextTool = getTool(next.name)
-      if (nextTool && (ctx.isSuperAdmin || ctx.capabilities.has(nextTool.requiredCapability))) {
+      if (nextTool && canUseTool(nextTool, ctx)) {
         startTool(session, nextTool.name)
         session.pendingToolQueue = queue.slice(1)
         for (const [key, value] of Object.entries(next.args || {})) {
@@ -770,7 +781,7 @@ async function runReadTool(name: string, args: Record<string, unknown>, ctx: Cop
   const tool = getTool(name)
   if (!tool) return `Инструмент ${name} не найден.`
   if (!isReadOnlyTool(name)) return 'Это действие меняет данные — в авто-режиме не выполняется, нужно подтверждение пользователя.'
-  if (!ctx.isSuperAdmin && !ctx.capabilities.has(tool.requiredCapability)) return 'Нет прав на это действие.'
+  if (!canUseTool(tool, ctx)) return 'Нет прав на это действие.'
   try {
     // РЕЗОЛВ select-параметров: модель часто передаёт ИМЯ ("F16 Arena", "Айгерим"),
     // а handler ждёт точное value (UUID). Сопоставляем имя→value через getOptions

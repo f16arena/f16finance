@@ -21,14 +21,16 @@
 import { NextResponse } from 'next/server'
 
 import { writeAuditLog } from '@/lib/server/audit'
-import { requireCapability } from '@/lib/server/capabilities'
+import { isOwnerActor, requireCapability } from '@/lib/server/capabilities'
 import {
   ensureOrganizationOperatorAccess,
   ensureOrganizationStaffAccess,
   listOrganizationCompanyIds,
 } from '@/lib/server/organizations'
+import { planOperatorPoints } from '@/lib/domain/operator-points'
 import { getRequestAccessContext } from '@/lib/server/request-auth'
 import { requireAddon } from '@/lib/server/entitlements'
+import { isStaffEmailTaken } from '@/lib/server/staff-auth-users'
 import { createAdminSupabaseClient } from '@/lib/server/supabase'
 
 function json(data: unknown, status = 200) {
@@ -61,6 +63,11 @@ async function positionExistsInScope(
   const { data } = await query.maybeSingle()
   return Boolean(data)
 }
+
+/** Встроенные роли: их нет в таблице должностей, но они существуют. */
+const BUILTIN_ROLES = new Set(['owner', 'manager', 'marketer', 'operator', 'other'])
+
+const OWNER_ONLY_ROLE = { error: 'Менять должность сотрудника может только владелец', reason: 'owner-only-role' }
 
 type Payload = {
   full_name?: string
@@ -133,6 +140,32 @@ export async function POST(request: Request) {
     const userId = access.user?.id || null
     const orgId = access.activeOrganization?.id || null
 
+    // Должность решает, что человек видит и делает, поэтому её меняет только
+    // владелец — как в «Сотрудниках» и «Настройках». Карточку владельца тоже
+    // правит только он: через её почту можно забрать вход.
+    const ownerActor = isOwnerActor(access)
+    let currentStaff: { role: string; email: string } | null = null
+    if (kind === 'staff') {
+      const { data, error } = await supabase.from('staff').select('role, email').eq('id', id).maybeSingle()
+      if (error) return json({ error: error.message }, 500)
+      if (!data) return json({ error: 'Сотрудник не найден' }, 404)
+      currentStaff = { role: String((data as any).role || ''), email: String((data as any).email || '').trim().toLowerCase() }
+      if (currentStaff.role === 'owner' && !ownerActor) {
+        return json({ error: 'Карточку владельца меняет только владелец' }, 403)
+      }
+      const requestedRole = String(payload.role || '').trim()
+      if (requestedRole && requestedRole !== currentStaff.role) {
+        if (!ownerActor) return json(OWNER_ONLY_ROLE, 403)
+        if (!BUILTIN_ROLES.has(requestedRole) && !(await positionExistsInScope(supabase, requestedRole, orgId, access.isSuperAdmin))) {
+          return json({ error: `Должность "${requestedRole}" не найдена` }, 400)
+        }
+      }
+      const requestedEmail = String(payload.email || '').trim().toLowerCase()
+      if (requestedEmail && requestedEmail !== currentStaff.email && (await isStaffEmailTaken(supabase, requestedEmail, id))) {
+        return json({ error: 'Этот email уже указан у другого сотрудника' }, 409)
+      }
+    }
+
     // ─── PROMOTE (operator → admin staff via is_admin_staff) ──────
     if (action === 'promote') {
       if (kind !== 'operator') return json({ error: 'promote только для операторов' }, 400)
@@ -142,6 +175,7 @@ export async function POST(request: Request) {
           ? Math.round(payload.monthly_salary)
           : null
       if (!newRole) return json({ error: 'Новая должность обязательна' }, 400)
+      if (!ownerActor) return json({ error: 'Переводить в администрацию может только владелец', reason: 'owner-only-role' }, 403)
 
       // Проверка что роль существует и доступна ЭТОЙ организации
       if (!(await positionExistsInScope(supabase, newRole, orgId, access.isSuperAdmin))) {
@@ -245,7 +279,7 @@ export async function POST(request: Request) {
       const newRole = String(payload.role || '').trim()
       if (!newRole) return json({ error: 'role обязательна' }, 400)
 
-      if (!(await positionExistsInScope(supabase, newRole, orgId, access.isSuperAdmin))) {
+      if (kind === 'operator' && !(await positionExistsInScope(supabase, newRole, orgId, access.isSuperAdmin))) {
         return json({ error: `Должность "${newRole}" не найдена` }, 400)
       }
 
@@ -329,44 +363,69 @@ export async function POST(request: Request) {
         // Изоляция: точки из тела запроса обязаны принадлежать организации
         // вызывающего. Без проверки оператора можно было назначить на ЧУЖУЮ
         // точку (и он получал доступ к её кассе). Тот же контроль есть в hr/hire.
-        const requestedCompanyIds = payload.company_ids.map((c: any) => String(c))
-        if (requestedCompanyIds.length > 0 && !(access.isSuperAdmin && !orgId)) {
-          const allowedCompanyIds = await listOrganizationCompanyIds({
-            activeOrganizationId: orgId,
-            isSuperAdmin: access.isSuperAdmin,
-            companyRestriction: access.companyRestriction,
-          })
-          const foreign = requestedCompanyIds.filter((cid) => !allowedCompanyIds.includes(cid))
-          if (foreign.length > 0) {
-            return json({ error: 'forbidden', code: 'company-not-in-organization' }, 403)
-          }
+        const requested = Array.from(new Set(payload.company_ids.map((c: any) => String(c)).filter(Boolean)))
+        const ownCompanyIds = access.isSuperAdmin && !orgId
+          ? null
+          : await listOrganizationCompanyIds({
+              activeOrganizationId: orgId,
+              isSuperAdmin: access.isSuperAdmin,
+              companyRestriction: access.companyRestriction,
+            })
+        if (ownCompanyIds && requested.some((cid) => !ownCompanyIds.includes(cid))) {
+          return json({ error: 'forbidden', code: 'company-not-in-organization' }, 403)
         }
 
-        // Сносим старые назначения и пишем новые (простая стратегия)
-        const { error: delErr } = await supabase
+        // Меняем только разницу и только по своим точкам. Раньше все строки
+        // сносились и писались заново: старший терял роль, человек — должность
+        // с доплатой, а точки в другой организации пропадали совсем.
+        let existingQuery = supabase
           .from('operator_company_assignments')
-          .delete()
+          .select('id, company_id, is_primary, is_active')
           .eq('operator_id', id)
-        if (delErr) {
-          return json({ error: `Не удалось обновить точки (удаление старых): ${delErr.message}` }, 500)
+        if (ownCompanyIds) existingQuery = existingQuery.in('company_id', ownCompanyIds)
+        const { data: existingRows, error: existingErr } = await existingQuery
+        if (existingErr) return json({ error: `Не удалось прочитать точки: ${existingErr.message}` }, 500)
+        const plan = planOperatorPoints((existingRows || []) as any[], requested)
+
+        if (plan.removeIds.length > 0) {
+          const { error } = await supabase.from('operator_company_assignments').delete().in('id', plan.removeIds)
+          if (error) return json({ error: `Не удалось убрать точки: ${error.message}` }, 500)
         }
-        if (payload.company_ids.length > 0) {
-          const rows = payload.company_ids.map((companyId, idx) => ({
+        if (plan.activateIds.length > 0) {
+          const { error } = await supabase.from('operator_company_assignments').update({ is_active: true, is_primary: false }).in('id', plan.activateIds)
+          if (error) return json({ error: `Не удалось включить точки: ${error.message}` }, 500)
+        }
+        if (plan.addCompanyIds.length > 0) {
+          const rows = plan.addCompanyIds.map((companyId) => ({
             operator_id: id,
             company_id: companyId,
             role_in_company: 'operator',
-            is_primary: idx === 0,
+            is_primary: false,
             is_active: true,
           }))
-          const { data: inserted, error: assignErr } = await supabase
-            .from('operator_company_assignments')
-            .insert(rows)
-            .select('id')
-          if (assignErr) {
-            return json({ error: `Не удалось сохранить точки: ${assignErr.message}` }, 500)
-          }
+          const { data: inserted, error } = await supabase.from('operator_company_assignments').insert(rows).select('id')
+          if (error) return json({ error: `Не удалось сохранить точки: ${error.message}` }, 500)
           if (!inserted || inserted.length !== rows.length) {
             return json({ error: `Точки не сохранились (записано ${inserted?.length || 0} из ${rows.length}). Проверьте права/ограничения таблицы.` }, 500)
+          }
+        }
+        if (plan.primaryCompanyId) {
+          // Основная точка на человека одна, в том числе между организациями.
+          const { data: primary, error: primaryErr } = await supabase
+            .from('operator_company_assignments')
+            .select('id')
+            .eq('operator_id', id)
+            .eq('is_primary', true)
+            .eq('is_active', true)
+            .limit(1)
+          if (primaryErr) return json({ error: primaryErr.message }, 500)
+          if (!primary?.length) {
+            const { error } = await supabase
+              .from('operator_company_assignments')
+              .update({ is_primary: true })
+              .eq('operator_id', id)
+              .eq('company_id', plan.primaryCompanyId)
+            if (error) return json({ error: `Не удалось отметить основную точку: ${error.message}` }, 500)
           }
         }
       }

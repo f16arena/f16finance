@@ -368,6 +368,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createCategory') {
+      const denied = await requireCapability(access, 'store-catalog.create')
+      if (denied) return denied
       const name = String(body.payload?.name || '').trim()
       if (!name) return json({ error: 'category-name-required' }, 400)
 
@@ -388,6 +390,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createSupplier') {
+      const denied = await requireCapability(access, 'store-suppliers.create')
+      if (denied) return denied
       const name = String(body.payload?.name || '').trim()
       if (!name) return json({ error: 'supplier-name-required' }, 400)
 
@@ -464,6 +468,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createReceipt') {
+      const denied = await requireCapability(access, 'store-receipts.create')
+      if (denied) return denied
       const locationId = await resolveLocationId(supabase as any, inventoryScope, {
         location_id: body.payload?.location_id,
         company_id: body.payload?.company_id,
@@ -514,6 +520,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createRequest') {
+      const denied = await requireCapability(access, 'store-requests.create')
+      if (denied) return denied
       const sourceLocationId = String(body.payload?.source_location_id || '').trim()
       const targetLocationId = String(body.payload?.target_location_id || '').trim()
       const requestingCompanyId = String(body.payload?.requesting_company_id || '').trim()
@@ -582,6 +590,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'decideRequest') {
+      const denied = await requireCapability(access, body.approved === true ? 'store-requests.approve' : 'store-requests.reject')
+      if (denied) return denied
       const requestId = String(body.requestId || '').trim()
       if (!requestId) return json({ error: 'request-id-required' }, 400)
       await ensureInventoryRequestAccess(supabase as any, requestId, inventoryScope)
@@ -615,6 +625,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createWriteoff') {
+      const denied = await requireCapability(access, 'store-writeoffs.create')
+      if (denied) return denied
       const locationId = await resolveLocationId(supabase as any, inventoryScope, {
         location_id: body.payload?.location_id,
         company_id: body.payload?.company_id,
@@ -665,6 +677,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'createStocktake') {
+      const denied = await requireCapability(access, 'store-revisions.commit')
+      if (denied) return denied
       const locationId = await resolveLocationId(supabase as any, inventoryScope, {
         location_id: body.payload?.location_id,
         company_id: body.payload?.company_id,
@@ -723,6 +737,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'updateCategory') {
+      const denied = await requireCapability(access, 'store-catalog.edit')
+      if (denied) return denied
       const id = String((body as UpdateCategoryBody).id || '').trim()
       const name = String((body as UpdateCategoryBody).payload?.name || '').trim()
       if (!id) return json({ error: 'category-id-required' }, 400)
@@ -746,6 +762,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'updateSupplier') {
+      const denied = await requireCapability(access, 'store-suppliers.edit')
+      if (denied) return denied
       const id = String((body as UpdateSupplierBody).id || '').trim()
       const name = String((body as UpdateSupplierBody).payload?.name || '').trim()
       if (!id) return json({ error: 'supplier-id-required' }, 400)
@@ -766,6 +784,8 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'updateItem') {
+      const denied = await requireCapability(access, 'store-catalog.edit')
+      if (denied) return denied
       const id = String((body as UpdateItemBody).id || '').trim()
       const name = String((body as UpdateItemBody).payload?.name || '').trim()
       const barcode = String((body as UpdateItemBody).payload?.barcode || '').trim()

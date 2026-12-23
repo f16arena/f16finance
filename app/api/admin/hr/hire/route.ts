@@ -31,6 +31,7 @@ import { NextResponse } from 'next/server'
 import { normalizeOperatorUsername, toOperatorAuthEmail } from '@/lib/core/auth'
 import { writeAuditLog } from '@/lib/server/audit'
 import { requireCapability, canAssignStaffRole } from '@/lib/server/capabilities'
+import { isStaffEmailTaken } from '@/lib/server/staff-auth-users'
 import { getRequestAccessContext } from '@/lib/server/request-auth'
 import { requireAddon } from '@/lib/server/entitlements'
 import { listOrganizationCompanyIds } from '@/lib/server/organizations'
@@ -177,6 +178,10 @@ export async function POST(request: Request) {
 
     // ─── Type: STAFF ───────────────────────────────────────────────
     if (type === 'staff') {
+      if (await isStaffEmailTaken(supabase, body.email)) {
+        return json({ error: 'Этот email уже указан у другого сотрудника' }, 409)
+      }
+
       const monthlySalary =
         typeof body.monthly_salary === 'number' && body.monthly_salary >= 0
           ? Math.round(body.monthly_salary)

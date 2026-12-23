@@ -10,7 +10,7 @@ import { requireCapability } from '@/lib/server/capabilities'
 import { createRequestSupabaseClient, getRequestAccessContext } from '@/lib/server/request-auth'
 import { requireAddon } from '@/lib/server/entitlements'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
-import { findAuthUserIdByEmail } from '@/lib/server/staff-auth-users'
+import { findOwnStaffAuthUserId } from '@/lib/server/staff-auth-users'
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status })
@@ -84,7 +84,11 @@ export async function POST(req: Request) {
       }
 
       // Снимаем бан с auth.user, если он был наложен при увольнении
-      const staffUserId = await findAuthUserIdByEmail(supabase, (staffRow as any)?.email)
+      const staffUserId = await findOwnStaffAuthUserId(supabase, {
+        email: (staffRow as any)?.email,
+        staffId: id,
+        organizationId: activeOrganizationId,
+      })
       if (staffUserId) {
         try {
           await (supabase as any).auth.admin.updateUserById(staffUserId, { ban_duration: 'none' })

@@ -4,6 +4,7 @@ import { assertOrganizationLimitAvailable, ensureOrganizationStaffAccess, listOr
 import { writeAuditLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireCapability, canAssignStaffRole, isOwnerActor } from '@/lib/server/capabilities'
 import { createRequestSupabaseClient, getRequestAccessContext, requireStaffCapabilityRequest } from '@/lib/server/request-auth'
+import { findOwnStaffAuthUserId, isStaffEmailTaken } from '@/lib/server/staff-auth-users'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
 
 type StaffRole = string
@@ -198,6 +199,10 @@ export async function POST(req: Request) {
         return json({ error: 'Оклад должен быть больше нуля' }, 400)
       }
 
+      if (await isStaffEmailTaken(supabase, payload.email)) {
+        return json({ error: 'Этот email уже указан у другого сотрудника' }, 409)
+      }
+
       await assertOrganizationLimitAvailable({
         activeOrganizationId: access.activeOrganization?.id || null,
         isSuperAdmin: access.isSuperAdmin,
@@ -280,6 +285,14 @@ export async function POST(req: Request) {
         .eq('id', body.staffId)
         .single()
       if (existingError) throw existingError
+
+      if (String(existing.role || '') === 'owner' && !isOwnerActor(access)) {
+        return json({ error: 'Карточку владельца меняет только владелец' }, 403)
+      }
+      const newEmail = payload.email?.trim().toLowerCase() || ''
+      if (newEmail && newEmail !== String(existing.email || '').trim().toLowerCase() && (await isStaffEmailTaken(supabase, newEmail, body.staffId))) {
+        return json({ error: 'Этот email уже указан у другого сотрудника' }, 409)
+      }
 
       // Смена должности сотрудника — только владелец. Не-владелец правит остальные
       // поля, но не роль (иначе повысил бы до owner или понизил владельца).
@@ -407,6 +420,12 @@ export async function POST(req: Request) {
         staffId: body.staffId,
       })
 
+      const { data: toggleTarget, error: toggleTargetError } = await supabase.from('staff').select('role').eq('id', body.staffId).single()
+      if (toggleTargetError) throw toggleTargetError
+      if (String((toggleTarget as any).role || '') === 'owner' && !isOwnerActor(access)) {
+        return json({ error: 'Карточку владельца меняет только владелец' }, 403)
+      }
+
       const { data: toggledStaff, error } = await supabase
         .from('staff')
         .update({ is_active: body.is_active })
@@ -429,18 +448,11 @@ export async function POST(req: Request) {
       // operator_auth, иначе уволенный продолжает заходить со старой сессии
       // (и через operator-аккаунт, если он был привязан).
       if (!body.is_active) {
-        let staffUserId: string | null = null
-        const staffEmail: string | null = (toggledStaff as any)?.email || null
-
-        if (!staffUserId && staffEmail) {
-          try {
-            const usersResp = await (supabase as any).auth.admin.listUsers({ page: 1, perPage: 1000 })
-            const match = usersResp?.data?.users?.find(
-              (u: any) => String(u.email || '').toLowerCase() === staffEmail.toLowerCase(),
-            )
-            if (match?.id) staffUserId = String(match.id)
-          } catch { /* not critical */ }
-        }
+        const staffUserId = await findOwnStaffAuthUserId(supabase, {
+          email: (toggledStaff as any)?.email,
+          staffId: body.staffId,
+          organizationId: activeOrganizationId,
+        })
 
         if (staffUserId) {
           // Полная блокировка: ban на 100 лет → /login сразу отклоняет даже
@@ -480,17 +492,11 @@ export async function POST(req: Request) {
         } catch { /* not critical */ }
       } else {
         // Восстановление: снимаем бан с auth.user, оживляем operator_auth
-        let staffUserId: string | null = null
-        const staffEmail: string | null = (toggledStaff as any)?.email || null
-        if (!staffUserId && staffEmail) {
-          try {
-            const usersResp = await (supabase as any).auth.admin.listUsers({ page: 1, perPage: 1000 })
-            const match = usersResp?.data?.users?.find(
-              (u: any) => String(u.email || '').toLowerCase() === staffEmail.toLowerCase(),
-            )
-            if (match?.id) staffUserId = String(match.id)
-          } catch { /* not critical */ }
-        }
+        const staffUserId = await findOwnStaffAuthUserId(supabase, {
+          email: (toggledStaff as any)?.email,
+          staffId: body.staffId,
+          organizationId: activeOrganizationId,
+        })
         if (staffUserId) {
           try {
             await (supabase as any).auth.admin.updateUserById(staffUserId, { ban_duration: 'none' })

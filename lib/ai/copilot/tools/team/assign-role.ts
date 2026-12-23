@@ -57,6 +57,10 @@ export const assignRoleTool: CopilotTool = {
     if (ctx.organizationId) beforeQ = beforeQ.eq('organization_id', ctx.organizationId)
     const { data: before } = await beforeQ.maybeSingle()
     if (!before) return { ok: false, message: 'Сотрудник не найден.' }
+    // И снять административную роль — тоже только владелец.
+    if (!isOwnerActor && !['operator', 'other', ''].includes(String(before.role || ''))) {
+      return { ok: false, message: 'Менять административную роль может только владелец.' }
+    }
     const { error } = await ctx.supabase.from('staff').update({ role }).eq('id', staffId)
     if (error) return { ok: false, message: `Не удалось: ${error.message}` }
 

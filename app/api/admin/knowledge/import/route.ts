@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { cleanRichHtml } from '@/lib/server/rich-html'
+
 import { generateAiText } from '@/lib/ai/provider'
 import { writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/capabilities'
@@ -210,7 +212,7 @@ function normalizeArticles(
         title,
         category: String(item.category || 'Регламент').trim(),
         summary: String(item.summary || '').trim(),
-        content: String(item.content || '').trim(),
+        content: cleanRichHtml(String(item.content || '').trim()),
         severity: ['info', 'normal', 'warning', 'critical'].includes(String(item.severity))
           ? String(item.severity)
           : 'normal',

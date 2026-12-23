@@ -4,6 +4,7 @@ import { writeAuditLog, writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireCapability } from '@/lib/server/capabilities'
 import { listOrganizationCompanyIds, resolveCompanyScope } from '@/lib/server/organizations'
 import { getCurrentOpenShift } from '@/lib/server/point-shifts'
+import { cleanRichHtml, cleanRows } from '@/lib/server/rich-html'
 import { createAdminSupabaseClient } from '@/lib/server/supabase'
 import { createRequestSupabaseClient, getRequestAccessContext, requireStaffCapabilityRequest } from '@/lib/server/request-auth'
 
@@ -365,10 +366,11 @@ async function loadKnowledgeData(params: { organizationId: string | null; isSupe
   }
 
   return {
-    categories: categoriesResult.data || [],
+    // Чистим и на выдаче: в базе могли остаться записи, сделанные до очистки при сохранении.
+    categories: cleanRows(categoriesResult.data, 'description'),
     articles: articlesResult.data || [],
-    templates,
-    items,
+    templates: cleanRows(templates, 'description'),
+    items: cleanRows(items, 'description'),
     companies,
     runs,
   }
@@ -781,7 +783,7 @@ async function applyImport(
           category_id: categoryId,
           title,
           summary: item.summary?.trim() || null,
-          content: item.content?.trim() || '',
+          content: cleanRichHtml(item.content?.trim() || ''),
           tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
           severity: SEVERITIES.has(String(item.severity || 'normal')) ? String(item.severity || 'normal') : 'normal',
           requires_confirmation: item.requires_confirmation === true,
@@ -806,7 +808,7 @@ async function applyImport(
         title,
         slug,
         summary: item.summary?.trim() || null,
-        content: item.content?.trim() || '',
+        content: cleanRichHtml(item.content?.trim() || ''),
         tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
         audience: ['operator', 'cashier'],
         severity: SEVERITIES.has(String(item.severity || 'normal')) ? String(item.severity || 'normal') : 'normal',
@@ -852,7 +854,7 @@ async function applyImport(
           organization_id: organizationId,
           company_id: companyAllowed(item.company_id),
           title,
-          description: item.description?.trim() || null,
+          description: cleanRichHtml(item.description?.trim() || null),
           role_scope: 'operator',
           shift_scope: scheduleType === 'periodic' ? 'any' : scheduleType,
           schedule_type: scheduleType,
@@ -991,7 +993,7 @@ export async function GET(req: Request) {
         access.activeOrganization?.id || null,
         access.isSuperAdmin,
       )
-      return json({ ok: true, data })
+      return json({ ok: true, data: cleanRows([data as any], 'content')[0] })
     }
 
     // Что происходит с чек-листами прямо сейчас: ?view=shift-status
@@ -1084,7 +1086,7 @@ export async function POST(req: Request) {
         company_id: body.payload.company_id || null,
         title: String(body.payload.title || '').trim(),
         slug: slugify(body.payload.slug || body.payload.title),
-        description: body.payload.description?.trim() || null,
+        description: cleanRichHtml(body.payload.description?.trim() || null),
         kind: CATEGORY_KINDS.has(String(body.payload.kind || 'faq')) ? String(body.payload.kind || 'faq') : 'faq',
         sort_order: sortOrder(body.payload.sort_order),
         is_active: body.payload.is_active !== false,
@@ -1129,7 +1131,7 @@ export async function POST(req: Request) {
         title: String(body.payload.title || '').trim(),
         slug: slugify(body.payload.slug || body.payload.title),
         summary: body.payload.summary?.trim() || null,
-        content: body.payload.content?.trim() || '',
+        content: cleanRichHtml(body.payload.content?.trim() || ''),
         tags: arrayFromInput(body.payload.tags, []),
         audience: arrayFromInput(body.payload.audience, ['operator']),
         severity: SEVERITIES.has(String(body.payload.severity || 'normal')) ? String(body.payload.severity || 'normal') : 'normal',
@@ -1329,7 +1331,7 @@ export async function POST(req: Request) {
         organization_id: organizationId,
         company_id: body.payload.company_id || null,
         title: String(body.payload.title || '').trim(),
-        description: body.payload.description?.trim() || null,
+        description: cleanRichHtml(body.payload.description?.trim() || null),
         role_scope: ROLE_SCOPES.has(String(body.payload.role_scope || 'operator')) ? String(body.payload.role_scope || 'operator') : 'operator',
         shift_scope: SHIFT_SCOPES.has(String(body.payload.shift_scope || 'any')) ? String(body.payload.shift_scope || 'any') : 'any',
         schedule_type: scheduleType,
@@ -1366,7 +1368,7 @@ export async function POST(req: Request) {
         category_id: body.payload.category_id || null,
         knowledge_article_id: body.payload.knowledge_article_id || null,
         title: String(body.payload.title || '').trim(),
-        description: body.payload.description?.trim() || null,
+        description: cleanRichHtml(body.payload.description?.trim() || null),
         answer_type: ANSWER_TYPES.has(String(body.payload.answer_type || 'boolean')) ? String(body.payload.answer_type || 'boolean') : 'boolean',
         is_required: body.payload.is_required !== false,
         requires_photo: body.payload.requires_photo === true,

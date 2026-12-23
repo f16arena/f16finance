@@ -1,5 +1,7 @@
 import 'server-only'
 
+import { isAdminEmail } from '@/lib/server/admin'
+
 // Связь сотрудника (staff) с аккаунтом входа (auth.users) — только по email:
 // колонки staff.user_id в базе нет и не было. Запросы с ней падали
 // («column staff.user_id does not exist»), из-за чего не работало увольнение в «Кадрах».
@@ -28,6 +30,49 @@ export async function findAuthUserIdByEmail(supabase: AnySupabase, email: string
   } catch {
     return null
   }
+}
+
+/** Экранирование для ilike: «_» и «%» в адресе — обычные буквы, а не шаблон. */
+const likeExact = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`)
+
+/** Занят ли адрес другой действующей карточкой сотрудника (в любой организации). */
+export async function isStaffEmailTaken(supabase: AnySupabase, email: string | null | undefined, exceptStaffId?: string | null) {
+  const target = normalizeEmail(email)
+  if (!target) return false
+  let query = supabase.from('staff').select('id').ilike('email', likeExact(target)).or('is_active.is.null,is_active.eq.true').limit(1)
+  if (exceptStaffId) query = query.neq('id', exceptStaffId)
+  const { data, error } = await query
+  if (error) throw error
+  return (data || []).length > 0
+}
+
+/**
+ * Аккаунт входа, который можно менять, блокировать и приглашать от имени этой карточки.
+ *
+ * auth.users общий на все организации, а связь с карточкой — только адрес почты,
+ * который вписывает сам управляющий. Поэтому чужой адрес в карточке не должен
+ * давать власти над чужим входом: null, если адресом пользуется супер-админ,
+ * другая карточка или оператор другой организации.
+ */
+export async function findOwnStaffAuthUserId(
+  supabase: AnySupabase,
+  params: { email: string | null | undefined; staffId: string; organizationId: string | null },
+): Promise<string | null> {
+  const email = normalizeEmail(params.email)
+  if (!email || isAdminEmail(email)) return null
+  const userId = await findAuthUserIdByEmail(supabase, email)
+  if (!userId) return null
+  if (await isStaffEmailTaken(supabase, email, params.staffId)) return null
+
+  const { data: logins, error } = await supabase.from('operator_auth').select('operator_id').eq('user_id', userId)
+  if (error) throw error
+  const operatorIds = (logins || []).map((row: any) => String(row.operator_id)).filter(Boolean)
+  if (operatorIds.length > 0) {
+    const { data: operators, error: operatorsError } = await supabase.from('operators').select('id, organization_id').in('id', operatorIds)
+    if (operatorsError) throw operatorsError
+    if ((operators || []).some((row: any) => row.organization_id && String(row.organization_id) !== String(params.organizationId || ''))) return null
+  }
+  return userId
 }
 
 /** Сотрудники по id аккаунтов входа (для подписей «кто сделал»). */

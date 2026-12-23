@@ -507,10 +507,17 @@ export async function GET(req: Request) {
     let seniorityTiersError: any = null
     {
       const fullSelect = 'id,min_months,bonus_percent,is_active,effective_from,created_at,updated_at'
-      const result = await supabase
+      const orgId = access.activeOrganization?.id || null
+      let ownTiersQuery = supabase
         .from('operator_salary_seniority_tiers')
-        .select(fullSelect)
+        .select(`${fullSelect},organization_id`)
         .order('min_months', { ascending: true })
+      if (orgId) ownTiersQuery = ownTiersQuery.eq('organization_id', orgId)
+      let result: { data: any[] | null; error: any } = await ownTiersQuery
+      if (result.error && isOptionalSalarySchemaError(result.error)) {
+        // До миграции 20261223 ступени общие на все организации.
+        result = await supabase.from('operator_salary_seniority_tiers').select(fullSelect).order('min_months', { ascending: true })
+      }
 
       if (result.error && isOptionalSalarySchemaError(result.error)) {
         const fallback = await supabase
@@ -944,6 +951,9 @@ export async function POST(req: Request) {
       const validationError = validateSeniorityTierPayload(payload)
       if (validationError) return json({ error: validationError }, 400)
 
+      const tierOrgId = access.activeOrganization?.id || null
+      if (!tierOrgId) return json({ error: 'Выберите организацию' }, 400)
+
       const row = {
         min_months: payload.min_months,
         bonus_percent: payload.bonus_percent,
@@ -967,7 +977,26 @@ export async function POST(req: Request) {
               .single()
       }
 
-      let result = await tryWriteTier(row)
+      // Ступень принадлежит организации: чужую не изменить и не перезаписать.
+      const ownRow = { ...row, organization_id: tierOrgId }
+      let result = payload.id
+        ? await supabase
+            .from('operator_salary_seniority_tiers')
+            .update(ownRow)
+            .eq('id', payload.id)
+            .eq('organization_id', tierOrgId)
+            .select('*')
+            .maybeSingle()
+        : await supabase
+            .from('operator_salary_seniority_tiers')
+            .upsert([ownRow], { onConflict: 'organization_id,min_months' })
+            .select('*')
+            .single()
+      if (!result.error && !result.data) return json({ error: 'Ступень стажа не найдена' }, 404)
+      if (result.error && isOptionalSalarySchemaError(result.error)) {
+        // Миграция 20261223 ещё не накатана — пишем по-старому.
+        result = await tryWriteTier(row)
+      }
 
       // Если колонки effective_from в БД ещё нет — миграция не накатана.
       // Повторяем без этого поля, чтобы не блокировать сохранение.
@@ -1001,12 +1030,19 @@ export async function POST(req: Request) {
       const tierId = String(body.tierId || '').trim()
       if (!tierId) return json({ error: 'tierId обязателен' }, 400)
 
-      const { data, error } = await supabase
-        .from('operator_salary_seniority_tiers')
-        .update({ is_active: false, updated_at: new Date().toISOString() })
-        .eq('id', tierId)
-        .select('*')
-        .single()
+      const tierOrgId = access.activeOrganization?.id || null
+      if (!tierOrgId) return json({ error: 'Выберите организацию' }, 400)
+      const hideTier = () =>
+        supabase
+          .from('operator_salary_seniority_tiers')
+          .update({ is_active: false, updated_at: new Date().toISOString() })
+          .eq('id', tierId)
+      let { data, error } = await hideTier().eq('organization_id', tierOrgId).select('*').maybeSingle()
+      if (error && isOptionalSalarySchemaError(error)) {
+        // До миграции 20261223 колонки организации нет.
+        ;({ data, error } = await hideTier().select('*').maybeSingle())
+      }
+      if (!error && !data) return json({ error: 'Ступень стажа не найдена' }, 404)
 
       if (error) {
         if (isOptionalSalarySchemaError(error)) {
