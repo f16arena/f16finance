@@ -289,6 +289,7 @@ function WeeklyReportContent() {
   const [showActPrint, setShowActPrint] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [plans, setPlans] = useState<PlanRow[]>([])
+  const [categoryGroups, setCategoryGroups] = useState<Array<{ name: string | null; accounting_group?: string | null }>>([])
   const weekEnd = addDaysISO(weekStart, 6)
 
   // Ссылка всегда ведёт на ту же неделю, вкладку и сравнение
@@ -333,13 +334,26 @@ function WeeklyReportContent() {
     }
   }, [planYear])
 
+  // Справочник статей: какие расходы не вычитаются из прибыли (оборудование, выплаты партнёрам).
+  // Не открылся — группа угадывается по названию статьи.
+  useEffect(() => {
+    let active = true
+    fetch('/api/admin/expense-categories', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => active && Array.isArray(j?.data) && setCategoryGroups(j.data))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
   const loading = companiesLoading || incomeLoading || expenseLoading
   const error = companiesError || incomeError || expenseError || null
 
   const balance = useMemo<WeeklyBalance | null>(() => {
     if (!companies.length) return null
-    return buildWeeklyBalance({ incomes: incomeRows as any, expenses: expenseRows as any, companies, weekStart, today: todayISO, includeExtra, compare })
-  }, [companies, incomeRows, expenseRows, weekStart, todayISO, includeExtra, compare])
+    return buildWeeklyBalance({ incomes: incomeRows as any, expenses: expenseRows as any, companies, weekStart, today: todayISO, includeExtra, compare, categories: categoryGroups })
+  }, [companies, incomeRows, expenseRows, weekStart, todayISO, includeExtra, compare, categoryGroups])
 
   const planStatus = useMemo<WeekPlanStatus | null>(() => {
     if (!companies.length || !plans.length) return null
@@ -597,7 +611,12 @@ function SummaryTab({ balance, plan, loading, onOpenShifts }: { balance: WeeklyB
         >
           <Delta cur={compared.expense.total} prev={p.expense.total} goodWhenUp={false} words={['расходы выросли', 'расходы снизились']} />
         </Tile>
-        <Tile label="Прибыль" value={money(c.profit)} valueClass={c.profit < 0 ? 'text-rose-600 dark:text-rose-400' : ''}>
+        <Tile
+          label="Прибыль"
+          value={money(c.profit)}
+          valueClass={c.profit < 0 ? 'text-rose-600 dark:text-rose-400' : ''}
+          hint={c.expense.offPnl > 0 ? `остаток после вложений и выплат партнёрам ${money(c.rest)}` : undefined}
+        >
           <Delta cur={compared.profit} prev={p.profit} words={['прибыль выросла', 'прибыль упала']} />
         </Tile>
         <Tile label="Маржа" value={`${c.margin.toFixed(1)}%`} hint={p.income.total ? `база сравнения ${p.margin.toFixed(1)}%` : undefined} />
@@ -764,7 +783,7 @@ function CashTab({ balance }: { balance: WeeklyBalance }) {
                 <td className={`${td} font-semibold`}>Итого</td>
                 <td className={`${tdr} font-semibold`}>{money(c.income.total)}</td>
                 <td className={`${tdr} font-semibold`}>{money(c.expense.total)}</td>
-                <td className={`${tdr} font-semibold ${tone(c.profit)}`}>{signed(c.profit)}</td>
+                <td className={`${tdr} font-semibold ${tone(c.rest)}`}>{signed(c.rest)}</td>
               </tr>
             </tbody>
           </table>
@@ -1353,6 +1372,7 @@ function ReportTab({
             expensePrev: p.expense.total,
             profit: c.profit,
             profitPrev: p.profit,
+            offPnl: c.expense.offPnl,
             avgCheck: 0,
             txns: ops.filter((o) => o.type === 'Доход').length,
           },

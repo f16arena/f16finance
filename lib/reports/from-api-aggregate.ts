@@ -26,8 +26,9 @@ export type ReportBundleAggregate = {
   prevTo: string
   dailyIncome: Record<string, number>
   dailyExpense: Record<string, number>
+  dailyOffPnl?: Record<string, number>
   /** Итоги точек за базу сравнения */
-  companyStatsPrev?: Record<string, { income: number; expense: number; profit: number }>
+  companyStatsPrev?: Record<string, { income: number; expense: number; profit: number; pnlProfit?: number }>
   /** Дневной ряд по точкам: companyId → дата → доход/расход (текущий период) */
   companyDaily?: Record<string, Record<string, { income: number; expense: number }>>
 }
@@ -47,6 +48,7 @@ export type ProcessedReportShape = {
   prevTo: string
   dailyIncome: Map<string, number>
   dailyExpense: Map<string, number>
+  dailyOffPnl: Map<string, number>
 }
 
 const emptyFinancialTotals = (): FinancialTotals => ({
@@ -83,21 +85,26 @@ export function emptyProcessedReport(): ProcessedReportShape {
     prevTo: '',
     dailyIncome: new Map(),
     dailyExpense: new Map(),
+    dailyOffPnl: new Map(),
   }
 }
 
+/** На странице «прибыль» — всегда как в ОПиУ; остаток после вложений лежит в totalBalance. */
+const asPnl = <T extends { profit: number; pnlProfit?: number }>(row: T): T => ({ ...row, profit: row.pnlProfit ?? row.profit })
+
 export function processedFromBundleAggregate(a: ReportBundleAggregate): ProcessedReportShape {
   return {
-    totalsCur: a.totalsCur,
-    totalsPrev: a.totalsPrev,
-    chartDataMap: new Map(a.chartData.map((row) => [row.key, row])),
+    totalsCur: asPnl(a.totalsCur),
+    totalsPrev: asPnl(a.totalsPrev),
+    chartDataMap: new Map(a.chartData.map((row) => [row.key, asPnl(row)])),
     expenseByCategoryMap: new Map(Object.entries(a.expenseByCategory)),
     incomeByCompanyMap: new Map(Object.entries(a.incomeByCompany)),
-    companyStats: new Map(Object.entries(a.companyStats)),
+    companyStats: new Map(Object.entries(a.companyStats).map(([id, s]) => [id, asPnl(s)])),
     anomalies: a.anomalies,
     prevFrom: a.prevFrom,
     prevTo: a.prevTo,
     dailyIncome: new Map(Object.entries(a.dailyIncome).map(([k, v]) => [k, Number(v)])),
     dailyExpense: new Map(Object.entries(a.dailyExpense).map(([k, v]) => [k, Number(v)])),
+    dailyOffPnl: new Map(Object.entries(a.dailyOffPnl || {}).map(([k, v]) => [k, Number(v)])),
   }
 }

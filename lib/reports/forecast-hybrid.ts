@@ -2,8 +2,8 @@ import { addDaysISO, parseISODate } from '@/lib/core/date'
 import { calendarMonthRange, isFullMonthRange, previousCalendarMonthRange } from '@/lib/reports/period'
 
 export type ForecastHints = {
-  lastFullMonth: { from: string; to: string; totalIncome: number; totalExpense: number; profit: number }
-  lastMonthMtd: { from: string; to: string; totalIncome: number; totalExpense: number; profit: number; days: number }
+  lastFullMonth: { from: string; to: string; totalIncome: number; totalExpense: number; expenseOffPnl?: number; profit: number }
+  lastMonthMtd: { from: string; to: string; totalIncome: number; totalExpense: number; expenseOffPnl?: number; profit: number; days: number }
 }
 
 /**
@@ -19,6 +19,8 @@ export function computeMonthEndForecast(input: {
   /** Факт за текущий просматриваемый месяц (уже с учётом разбивки Kaspi) */
   mtdIncome: number
   mtdExpense: number
+  /** Часть расходов вне ОПиУ (CAPEX, выплаты партнёрам): в прогноз прибыли не входит */
+  mtdOffPnl?: number
   hints: ForecastHints | null
 }): {
   remainingDays: number
@@ -47,27 +49,31 @@ export function computeMonthEndForecast(input: {
   const { lastFullMonth, lastMonthMtd } = input.hints
 
   const avgIn = input.mtdIncome / daysPassed
-  const avgEx = input.mtdExpense / daysPassed
   const runRateIncome = input.mtdIncome + avgIn * remainingDays
-  const runRateExpense = input.mtdExpense + avgEx * remainingDays
 
   const lastMonthRemainingDays = Math.max(1, lastFullMonth.totalIncome > 0 ? totalDays - lastMonthMtd.days : totalDays)
   const tailLastMonth =
     lastFullMonth.totalIncome - lastMonthMtd.totalIncome > 0
       ? (lastFullMonth.totalIncome - lastMonthMtd.totalIncome) / lastMonthRemainingDays
       : lastFullMonth.totalIncome / totalDays
-  const tailLastMonthEx =
-    lastFullMonth.totalExpense - lastMonthMtd.totalExpense > 0
-      ? (lastFullMonth.totalExpense - lastMonthMtd.totalExpense) / lastMonthRemainingDays
-      : lastFullMonth.totalExpense / totalDays
 
   const seasonalIncome = input.mtdIncome + tailLastMonth * remainingDays
-  const seasonalExpense = input.mtdExpense + tailLastMonthEx * remainingDays
 
   const w = Math.min(0.85, Math.max(0.25, daysPassed / totalDays))
   const forecastIncome = Math.round(w * runRateIncome + (1 - w) * seasonalIncome)
-  const forecastExpense = Math.round(w * runRateExpense + (1 - w) * seasonalExpense)
-  const forecastProfit = forecastIncome - forecastExpense
+  const projectExpense = (mtd: number, full: number, lastMtd: number) => {
+    const runRate = mtd + (mtd / daysPassed) * remainingDays
+    const tail = full - lastMtd > 0 ? (full - lastMtd) / lastMonthRemainingDays : full / totalDays
+    return Math.round(w * runRate + (1 - w) * (mtd + tail * remainingDays))
+  }
+  const forecastExpense = projectExpense(input.mtdExpense, lastFullMonth.totalExpense, lastMonthMtd.totalExpense)
+  const forecastProfit =
+    forecastIncome -
+    projectExpense(
+      input.mtdExpense - (input.mtdOffPnl || 0),
+      lastFullMonth.totalExpense - (lastFullMonth.expenseOffPnl || 0),
+      lastMonthMtd.totalExpense - (lastMonthMtd.expenseOffPnl || 0),
+    )
 
   const confidence = Math.min(92, Math.max(48, 52 + (daysPassed / totalDays) * 38))
 

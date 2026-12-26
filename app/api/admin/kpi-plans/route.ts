@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 import { addDaysISO } from '@/lib/core/date'
+import { createOffPnlMatcher } from '@/lib/core/financial-groups'
 import { COUNTED_EXPENSE_FILTER } from '@/lib/domain/expense-status'
 import { isExtraCompany } from '@/lib/reports/extra-company'
 // `kpi.view` в каталоге прав не существует вовсе: выдать его через /access
@@ -167,7 +168,7 @@ export async function GET(req: Request) {
     const buildIncomesQ = (from: string, to: string) => () =>
       scopeIn(supabase.from('incomes').select(incomeCols).gte('date', from).lte('date', to).order('date', { ascending: true }).order('id', { ascending: true }))
     const buildExpensesQ = (from: string, to: string) => () =>
-      scopeIn(supabase.from('expenses').select('id, date, company_id, cash_amount, kaspi_amount').gte('date', from).lte('date', to).or(COUNTED_EXPENSE_FILTER).order('date', { ascending: true }).order('id', { ascending: true }))
+      scopeIn(supabase.from('expenses').select('id, date, company_id, category, cash_amount, kaspi_amount').gte('date', from).lte('date', to).or(COUNTED_EXPENSE_FILTER).order('date', { ascending: true }).order('id', { ascending: true }))
     const buildSalesQ = (from: string, to: string) => () =>
       scopeIn(supabase.from('point_sales').select('id, sale_date, company_id').gte('sale_date', from).lte('sale_date', to).order('sale_date', { ascending: true }).order('id', { ascending: true }))
 
@@ -183,7 +184,12 @@ export async function GET(req: Request) {
     }
 
     // День до начала года: ночная смена переносит часть безнала за полночь
-    const [rawIncomes, expenses, sales, priorIncomesRaw, priorExpenses, priorSales] = await Promise.all([
+    // Справочник статей — чтобы прибыль считалась как в ОПиУ (без CAPEX и выплат партнёрам)
+    let categoriesQ: any = supabase.from('expense_categories').select('name, accounting_group')
+    if (orgId || !access.isSuperAdmin) categoriesQ = categoriesQ.eq('organization_id', orgId || '00000000-0000-0000-0000-000000000000')
+
+    const [categoriesRes, rawIncomes, expenses, sales, priorIncomesRaw, priorExpenses, priorSales] = await Promise.all([
+      categoriesQ,
       fetchAll<any>(buildIncomesQ(addDaysISO(yearStart, -1), factEnd)),
       soft(() => fetchAll<any>(buildExpensesQ(yearStart, factEnd)), 'api/admin/kpi-plans:expenses'),
       soft(() => fetchAll<any>(buildSalesQ(yearStart, factEnd)), 'api/admin/kpi-plans:point_sales'),
@@ -193,13 +199,16 @@ export async function GET(req: Request) {
     ])
 
     const inYear = (from: string, to: string) => (r: { date: string }) => r.date >= from && r.date <= to
+    const isOffPnl = createOffPnlMatcher((categoriesRes as any)?.data)
     const facts = computeFacts({
+      isOffPnl,
       incomes: splitIncomeKaspiByCalendarDay(rawIncomes as ReportIncomeCalendarRow[]) as any[],
       expenses,
       sales,
     })
     facts.incomes = facts.incomes.filter(inYear(yearStart, factEnd))
     const priorFacts = computeFacts({
+      isOffPnl,
       incomes: splitIncomeKaspiByCalendarDay(priorIncomesRaw as ReportIncomeCalendarRow[]) as any[],
       expenses: priorExpenses,
       sales: priorSales,
@@ -228,7 +237,7 @@ export async function GET(req: Request) {
     })
 
     // Дневные ряды: по точке и «общий» (company_id = null) — без Extra
-    type DayRow = { date: string; company_id: string | null; revenue: number; expenses: number; checks: number }
+    type DayRow = { date: string; company_id: string | null; revenue: number; expenses: number; off_pnl: number; checks: number }
     const dailyRows = (source: Buckets) => {
       const map = new Map<string, DayRow>()
       const bump = (date: string, companyId: string | null, patch: Partial<Omit<DayRow, 'date' | 'company_id'>>) => {
@@ -236,28 +245,30 @@ export async function GET(req: Request) {
         if (companyId && inNetwork(companyId)) keys.push(null)
         for (const key of keys) {
           const mapKey = `${date}|${key || 'org'}`
-          const cur = map.get(mapKey) || { date, company_id: key, revenue: 0, expenses: 0, checks: 0 }
+          const cur = map.get(mapKey) || { date, company_id: key, revenue: 0, expenses: 0, off_pnl: 0, checks: 0 }
           cur.revenue += patch.revenue || 0
           cur.expenses += patch.expenses || 0
+          cur.off_pnl += patch.off_pnl || 0
           cur.checks += patch.checks || 0
           map.set(mapKey, cur)
         }
       }
       for (const r of source.incomes) bump(r.date, r.company_id, { revenue: r.total })
-      for (const r of source.expenses) bump(r.date, r.company_id, { expenses: r.total })
+      for (const r of source.expenses) bump(r.date, r.company_id, { expenses: r.total, off_pnl: r.off_pnl })
       for (const r of source.sales) bump(r.date, r.company_id, { checks: 1 })
       return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date))
     }
     const dailyAggregates = dailyRows(facts)
     const priorYearDaily = dailyRows(priorFacts)
 
-    const priorMonthlyMap = new Map<string, { company_id: string | null; month: number; revenue: number; expenses: number; checks: number }>()
+    const priorMonthlyMap = new Map<string, { company_id: string | null; month: number; revenue: number; expenses: number; off_pnl: number; checks: number }>()
     for (const r of priorYearDaily) {
       const month = Number(r.date.slice(5, 7))
       const key = `${r.company_id || 'org'}|${month}`
-      const cur = priorMonthlyMap.get(key) || { company_id: r.company_id, month, revenue: 0, expenses: 0, checks: 0 }
+      const cur = priorMonthlyMap.get(key) || { company_id: r.company_id, month, revenue: 0, expenses: 0, off_pnl: 0, checks: 0 }
       cur.revenue += r.revenue
       cur.expenses += r.expenses
+      cur.off_pnl += r.off_pnl
       cur.checks += r.checks
       priorMonthlyMap.set(key, cur)
     }
@@ -273,7 +284,7 @@ export async function GET(req: Request) {
         plans: enrichedPlans,
         dailyAggregates,
         priorYearMonthly,
-        priorYearDaily: priorYearDaily.map((row) => ({ date: row.date, company_id: row.company_id, revenue: row.revenue, expenses: row.expenses })),
+        priorYearDaily: priorYearDaily.map((row) => ({ date: row.date, company_id: row.company_id, revenue: row.revenue, expenses: row.expenses, off_pnl: row.off_pnl })),
         factEnd,
         orgPlansAvailable: orgPlansAvailable && (Boolean(orgId) || access.isSuperAdmin),
         orgPlansHint: orgPlansAvailable ? null : MIGRATION_HINT,
@@ -503,22 +514,22 @@ export async function DELETE(req: Request) {
 
 type Buckets = {
   incomes: Array<{ date: string; company_id: string | null; total: number }>
-  expenses: Array<{ date: string; company_id: string | null; total: number }>
+  /** off_pnl — часть total вне ОПиУ: CAPEX и выплаты партнёрам */
+  expenses: Array<{ date: string; company_id: string | null; total: number; off_pnl: number }>
   sales: Array<{ date: string; company_id: string | null }>
 }
 
-function computeFacts(params: { incomes: any[]; expenses: any[]; sales: any[] }): Buckets {
+function computeFacts(params: { incomes: any[]; expenses: any[]; sales: any[]; isOffPnl: (category: string | null) => boolean }): Buckets {
   return {
     incomes: params.incomes.map((r) => ({
       date: String(r.date || ''),
       company_id: r.company_id || null,
       total: Number(r.cash_amount || 0) + Number(r.kaspi_amount || 0) + Number(r.card_amount || 0) + Number(r.online_amount || 0),
     })),
-    expenses: params.expenses.map((r) => ({
-      date: String(r.date || ''),
-      company_id: r.company_id || null,
-      total: Number(r.cash_amount || 0) + Number(r.kaspi_amount || 0),
-    })),
+    expenses: params.expenses.map((r) => {
+      const total = Number(r.cash_amount || 0) + Number(r.kaspi_amount || 0)
+      return { date: String(r.date || ''), company_id: r.company_id || null, total, off_pnl: params.isOffPnl(r.category) ? total : 0 }
+    }),
     sales: params.sales.map((r) => ({ date: String(r.sale_date || ''), company_id: r.company_id || null })),
   }
 }
@@ -539,7 +550,7 @@ function computeMetricForPeriod(params: {
   const revenue = params.facts.incomes.filter(match).reduce((s, r) => s + r.total, 0)
   if (params.metric === 'revenue') return Math.round(revenue * 100) / 100
 
-  const expenses = params.facts.expenses.filter(match).reduce((s, r) => s + r.total, 0)
+  const expenses = params.facts.expenses.filter(match).reduce((s, r) => s + r.total - r.off_pnl, 0)
   if (params.metric === 'profit') return Math.round((revenue - expenses) * 100) / 100
   if (params.metric === 'margin') return revenue > 0 ? Math.round(((revenue - expenses) / revenue) * 10000) / 100 : 0
 

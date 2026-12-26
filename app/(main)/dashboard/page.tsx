@@ -416,6 +416,7 @@ function GeneralDashboardPage() {
       asOf: today,
       mtdIncome: month.totalsCur.totalIncome,
       mtdExpense: month.totalsCur.totalExpense,
+      mtdOffPnl: month.totalsCur.expenseOffPnl,
       hints: monthBundle.data?.forecastHints ?? null,
     })
   }, [isCurrentMonth, monthBundle.data, dateFrom, monthEnd, today])
@@ -425,7 +426,7 @@ function GeneralDashboardPage() {
     const points: ChartPoint[] = DateUtils.rangeDates(dateFrom, dateTo).map((date) => {
       const income = Number(agg.dailyIncome[date] || 0)
       const expense = Number(agg.dailyExpense[date] || 0)
-      return { date, label: DateUtils.formatShort(date), income, expense, profit: income - expense, movingAvg: 0 }
+      return { date, label: DateUtils.formatShort(date), income, expense, profit: income - expense + Number(agg.dailyOffPnl?.[date] || 0), movingAvg: 0 }
     })
     for (let i = 0; i < points.length; i++) {
       const window = points.slice(Math.max(0, i - 6), i + 1)
@@ -481,15 +482,16 @@ function GeneralDashboardPage() {
       .map(([id, s]) => {
         const prev = agg.companyStatsPrev?.[id]
         const days = agg.companyDaily?.[id] || {}
+        const profit = s.pnlProfit ?? s.profit
         return {
           id,
           name: companyName(id),
           income: s.income,
           expense: s.expense,
-          profit: s.profit,
-          margin: s.income > 0 ? (s.profit / s.income) * 100 : null,
+          profit,
+          margin: s.income > 0 ? (profit / s.income) * 100 : null,
           prevIncome: prev?.income || 0,
-          prevProfit: prev?.profit || 0,
+          prevProfit: prev?.pnlProfit ?? prev?.profit ?? 0,
           daily: dates.map((date) => days[date]?.income || 0),
         }
       })
@@ -878,7 +880,7 @@ function TodayCard({ date, totals, lastWeek }: { date: string; totals: Totals; l
   const tiles = [
     { label: 'Выручка', value: totals.totalIncome, prev: lastWeek?.totalIncome ?? 0, goodWhenUp: true, tone: 'border-emerald-500/20 bg-emerald-500/[0.06]' },
     { label: 'Расходы', value: totals.totalExpense, prev: lastWeek?.totalExpense ?? 0, goodWhenUp: false, tone: 'border-rose-500/20 bg-rose-500/[0.06]' },
-    { label: 'Прибыль', value: totals.profit, prev: lastWeek?.profit ?? 0, goodWhenUp: true, tone: 'border-amber-500/20 bg-amber-500/[0.06]' },
+    { label: 'Прибыль', value: totals.pnlProfit ?? totals.profit, prev: lastWeek?.pnlProfit ?? lastWeek?.profit ?? 0, goodWhenUp: true, tone: 'border-amber-500/20 bg-amber-500/[0.06]' },
   ]
 
   return (

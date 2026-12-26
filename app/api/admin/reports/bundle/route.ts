@@ -8,6 +8,7 @@ import { groupExpensesByArticle } from '@/lib/reports/expense-groups'
 import { countImpreciseNightKaspiInRange, splitIncomeKaspiByCalendarDay, type ReportIncomeCalendarRow } from '@/lib/reports/income-calendar-kaspi'
 import { lastMonthMtdRangeForCurrentMonth, type ForecastHints } from '@/lib/reports/forecast-hybrid'
 import { calculatePrevPeriod, isFullMonthRange, mergeDateRanges, previousCalendarMonthRange, sameRangeLastYear } from '@/lib/reports/period'
+import { createOffPnlMatcher } from '@/lib/core/financial-groups'
 import { sumIncomeExpenseInRange } from '@/lib/reports/sum-range-totals'
 import { writeSystemErrorLogSafe } from '@/lib/server/audit'
 import { requireAnyCapability, requireCapability } from '@/lib/server/capabilities'
@@ -207,16 +208,18 @@ export async function GET(req: Request) {
     let forecastHints: ForecastHints | null = null
     if (isFullMonthRange(dateFrom, dateTo)) {
       const pm = previousCalendarMonthRange(dateFrom)
-      const full = sumIncomeExpenseInRange(splitIncomes, rowsEx, pm.from, pm.to)
+      const isOffPnl = createOffPnlMatcher(categoryGroups)
+      const full = sumIncomeExpenseInRange(splitIncomes, rowsEx, pm.from, pm.to, isOffPnl)
       const mtdR = lastMonthMtdRangeForCurrentMonth(dateFrom, asOf)
       if (mtdR) {
-        const mtd = sumIncomeExpenseInRange(splitIncomes, rowsEx, mtdR.from, mtdR.to)
+        const mtd = sumIncomeExpenseInRange(splitIncomes, rowsEx, mtdR.from, mtdR.to, isOffPnl)
         forecastHints = {
           lastFullMonth: {
             from: pm.from,
             to: pm.to,
             totalIncome: full.totalIncome,
             totalExpense: full.totalExpense,
+            expenseOffPnl: full.expenseOffPnl,
             profit: full.profit,
           },
           lastMonthMtd: {
@@ -224,6 +227,7 @@ export async function GET(req: Request) {
             to: mtdR.to,
             totalIncome: mtd.totalIncome,
             totalExpense: mtd.totalExpense,
+            expenseOffPnl: mtd.expenseOffPnl,
             profit: mtd.profit,
             days: mtdR.days,
           },
@@ -289,6 +293,7 @@ function emptyDataResponse(dateFrom: string, dateTo: string) {
     prevTo,
     dailyIncome: {} as Record<string, number>,
     dailyExpense: {} as Record<string, number>,
+    dailyOffPnl: {} as Record<string, number>,
     companyStatsPrev: {},
     companyDaily: {},
   }
@@ -329,6 +334,7 @@ function serializeAggregate(
     prevTo: agg.prevTo,
     dailyIncome: Object.fromEntries(agg.dailyIncome),
     dailyExpense: Object.fromEntries(agg.dailyExpense),
+    dailyOffPnl: Object.fromEntries(agg.dailyOffPnl),
     companyStatsPrev: Object.fromEntries(agg.companyStatsPrev),
     companyDaily: Object.fromEntries(
       Array.from(agg.companyDaily, ([companyId, days]) => [companyId, Object.fromEntries(days)] as const),

@@ -564,6 +564,7 @@ function ReportsContent() {
   const totalsPrev = processed.totalsPrev
   const dailyIncome = processed.dailyIncome
   const dailyExpense = processed.dailyExpense
+  const dailyOffPnl = processed.dailyOffPnl
 
   const chartData = useMemo(() => 
     Array.from(processed.chartDataMap.values())
@@ -842,6 +843,7 @@ function ReportsContent() {
             asOf: bundleAsOf || todayISO(),
             mtdIncome: bundleAggregate.totalsCur.totalIncome,
             mtdExpense: bundleAggregate.totalsCur.totalExpense,
+            mtdOffPnl: bundleAggregate.totalsCur.expenseOffPnl,
             hints: forecastHints,
           })
         : null
@@ -975,6 +977,7 @@ function ReportsContent() {
         expensePrev: totalsPrev.totalExpense,
         profit: totals.profit,
         profitPrev: totalsPrev.profit,
+        offPnl: totals.expenseOffPnl || 0,
         avgCheck: totals.avgTransaction,
         txns: totals.transactionCount,
       },
@@ -983,6 +986,9 @@ function ReportsContent() {
         { label: 'Выручка', cur: totals.totalIncome, prev: totalsPrev.totalIncome },
         { label: 'Расходы', cur: totals.totalExpense, prev: totalsPrev.totalExpense },
         { label: 'Прибыль', cur: totals.profit, prev: totalsPrev.profit, strong: true },
+        ...(totals.expenseOffPnl || totalsPrev.expenseOffPnl
+          ? [{ label: 'Остаток после вложений и выплат партнёрам', cur: totals.totalBalance, prev: totalsPrev.totalBalance }]
+          : []),
         { section: 'СТРУКТУРА ДОХОДОВ' },
         { label: 'Наличные', cur: totals.incomeCash, prev: totalsPrev.incomeCash },
         { label: 'Безналичный доход', cur: totals.incomeNonCash, prev: totalsPrev.incomeNonCash },
@@ -1182,6 +1188,12 @@ function ReportsContent() {
                   <td className="py-1.5 text-slate-700 font-semibold">Прибыль</td>
                   <td className={`py-1.5 text-right font-bold ${totals.profit >= 0 ? 'text-green-700' : 'text-red-700'}`}>{formatMoneyFull(totals.profit)}</td>
                 </tr>
+                {totals.expenseOffPnl ? (
+                  <tr>
+                    <td className="py-1.5 text-slate-700">Остаток после вложений и выплат партнёрам</td>
+                    <td className="py-1.5 text-right text-slate-700">{formatMoneyFull(totals.totalBalance)}</td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>
@@ -1464,7 +1476,7 @@ function ReportsContent() {
                   const off = totals.expenseOffPnl || 0
                   const margin = totals.totalIncome > 0 ? (pnl / totals.totalIncome * 100).toFixed(1) : '0'
                   const base = comparisonMode ? was(pnl, pnlPrev) : `Маржа ${margin}%`
-                  const rest = off > 0 ? ` · остаток после вложений и выплат партнёрам ${formatMoneyFull(totals.profit)}` : ''
+                  const rest = off > 0 ? ` · остаток после вложений и выплат партнёрам ${formatMoneyFull(totals.totalBalance)}` : ''
                   return (
                     <StatCard
                       title="Прибыль (как в ОПиУ)"
@@ -1687,7 +1699,7 @@ function ReportsContent() {
 
               <Card className="gap-0 p-6">
                 <h3 className="text-base font-semibold text-foreground mb-6">Тепловая карта прибыли</h3>
-                <ProfitHeatmap dateFrom={dateFrom} dateTo={dateTo} dailyIncome={dailyIncome} dailyExpense={dailyExpense} onCellClick={openRange} />
+                <ProfitHeatmap dateFrom={dateFrom} dateTo={dateTo} dailyIncome={dailyIncome} dailyExpense={dailyExpense} dailyOffPnl={dailyOffPnl} onCellClick={openRange} />
               </Card>
             </div>
           )}
@@ -1990,6 +2002,12 @@ function ReportsContent() {
                           {formatMoneyFull(company.profit)}
                         </span>
                       </div>
+                      {company.expenseOffPnl ? (
+                        <div className="flex justify-between text-xs text-muted-foreground">
+                          <span>Остаток после вложений и выплат</span>
+                          <span className="tabular-nums">{formatMoneyFull(company.income - company.expense)}</span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between text-sm">
                         <span className="text-muted-foreground">Маржа</span>
                         <span className={`font-semibold tabular-nums ${

@@ -16,6 +16,7 @@
  */
 
 import { addDaysISO } from '@/lib/core/date'
+import { createOffPnlMatcher } from '@/lib/core/financial-groups'
 import { cumulativeTargetCurve, datesBetween, goalPace, weekdayWeights, type GoalPace } from '@/lib/analysis/goal-pace'
 import { isExtraCompany } from '@/lib/reports/extra-company'
 import { splitIncomeKaspiByCalendarDay, type ReportIncomeCalendarRow } from '@/lib/reports/income-calendar-kaspi'
@@ -57,8 +58,12 @@ export const COMPARE_MODES: Record<CompareMode, { offsets: number[]; label: stri
 
 export type PeriodSums = {
   income: { cash: number; terminal: number; online: number; card: number; cashless: number; total: number; day: number; night: number }
-  expense: { cash: number; cashless: number; total: number }
+  /** offPnl — часть total вне ОПиУ: покупка оборудования и выплаты партнёрам */
+  expense: { cash: number; cashless: number; total: number; offPnl: number }
+  /** Прибыль как в ОПиУ (без offPnl) */
   profit: number
+  /** Остаток: доход − все расходы */
+  rest: number
   margin: number
   netCash: number
   netCashless: number
@@ -124,8 +129,9 @@ export function deltaPct(cur: number, prev: number): number | null {
 function emptySums(): PeriodSums {
   return {
     income: { cash: 0, terminal: 0, online: 0, card: 0, cashless: 0, total: 0, day: 0, night: 0 },
-    expense: { cash: 0, cashless: 0, total: 0 },
+    expense: { cash: 0, cashless: 0, total: 0, offPnl: 0 },
     profit: 0,
+    rest: 0,
     margin: 0,
     netCash: 0,
     netCashless: 0,
@@ -144,7 +150,8 @@ function addIncome(s: PeriodSums, p: IncomeParts, k = 1) {
   else s.income.day += total
 }
 
-function addExpense(s: PeriodSums, cash: number, cashless: number, k = 1) {
+function addExpense(s: PeriodSums, cash: number, cashless: number, offPnl: boolean, k = 1) {
+  if (offPnl) s.expense.offPnl += (cash + cashless) * k
   s.expense.cash += cash * k
   s.expense.cashless += cashless * k
 }
@@ -153,7 +160,8 @@ function finalize(s: PeriodSums): PeriodSums {
   s.income.cashless = s.income.terminal + s.income.online + s.income.card
   s.income.total = s.income.cash + s.income.cashless
   s.expense.total = s.expense.cash + s.expense.cashless
-  s.profit = s.income.total - s.expense.total
+  s.rest = s.income.total - s.expense.total
+  s.profit = s.rest + s.expense.offPnl
   s.margin = s.income.total ? (s.profit / s.income.total) * 100 : 0
   s.netCash = s.income.cash - s.expense.cash
   s.netCashless = s.income.cashless - s.expense.cashless
@@ -235,6 +243,8 @@ export function buildWeeklyBalance(input: {
   today: string
   includeExtra: boolean
   compare?: CompareMode
+  /** Справочник статей; без него группа угадывается по названию */
+  categories?: Array<{ name: string | null; accounting_group?: string | null }>
 }): WeeklyBalance {
   const { weekStart, today, includeExtra } = input
   const compare = input.compare ?? 'week'
@@ -248,6 +258,7 @@ export function buildWeeklyBalance(input: {
 
   const incomes = splitRows(input.incomes)
   const expenses = input.expenses.filter((r) => r.status !== 'declined')
+  const isOffPnl = createOffPnlMatcher(input.categories)
 
   // Последний сравнимый день: прошедшая неделя — целиком, идущая — по последний день с данными
   let compareUntil: string | null = null
@@ -338,15 +349,16 @@ export function buildWeeklyBalance(input: {
     const acc = companyOf(cid)
     const counted = inTotals(cid)
     const isPending = r.status === 'pending_approval'
+    const off = isOffPnl(category)
     if (inWeek(r.date)) {
-      addExpense(acc.current, cash, cashless)
+      addExpense(acc.current, cash, cashless, off)
       const cat = acc.categories.get(category) || { cash: 0, cashless: 0 }
       cat.cash += cash
       cat.cashless += cashless
       acc.categories.set(category, cat)
       if (counted) {
-        addExpense(current, cash, cashless)
-        addExpense(dayCurrent.get(r.date)!, cash, cashless)
+        addExpense(current, cash, cashless, off)
+        addExpense(dayCurrent.get(r.date)!, cash, cashless, off)
         const total = categoryOf(category)
         total.cash += cash
         total.cashless += cashless
@@ -367,22 +379,22 @@ export function buildWeeklyBalance(input: {
       }
     }
     if (inCompared(r.date)) {
-      addExpense(acc.compared, cash, cashless)
+      addExpense(acc.compared, cash, cashless, off)
       if (counted) {
-        addExpense(compared, cash, cashless)
+        addExpense(compared, cash, cashless, off)
         categoryOf(category).compared += cash + cashless
       }
     }
     for (const offset of mode.offsets) {
       const shifted = addDaysISO(r.date, offset)
       if (inCompared(shifted)) {
-        addExpense(acc.previous, cash, cashless, k)
+        addExpense(acc.previous, cash, cashless, off, k)
         if (counted) {
-          addExpense(previous, cash, cashless, k)
+          addExpense(previous, cash, cashless, off, k)
           categoryOf(category).previous += (cash + cashless) * k
         }
       }
-      if (counted && inWeek(shifted)) addExpense(dayPrevious.get(shifted)!, cash, cashless, k)
+      if (counted && inWeek(shifted)) addExpense(dayPrevious.get(shifted)!, cash, cashless, off, k)
     }
   }
 
@@ -455,6 +467,8 @@ export function buildWeeklyBalance(input: {
     }
     changes.push(
       ...categories
+        // Вложения и выплаты партнёрам прибыль не меняют
+        .filter((c) => !isOffPnl(c.name))
         .map((c) => ({ key: `cat:${c.name}`, label: c.name, kind: 'category' as const, current: c.compared, previous: c.previous, effect: -(c.compared - c.previous) }))
         .filter((c) => Math.round(c.effect) !== 0)
         .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))
@@ -484,7 +498,7 @@ export function buildWeeklyBalance(input: {
     alerts.push({ tone: 'info', title: 'За неделю ещё нет данных', text: 'Отчёты смен и расходы появятся здесь, как только их внесут.' })
   } else {
     if (current.profit < 0) {
-      alerts.push({ tone: 'danger', title: 'Неделя в минусе', text: `Расходы больше выручки на ${money(-current.profit)}.` })
+      alerts.push({ tone: 'danger', title: 'Неделя в минусе', text: `Убыток ${money(-current.profit)}.` })
     }
     if (current.netCash < 0) {
       alerts.push({ tone: 'warning', title: 'Наличных потрачено больше, чем получено', text: `Разница ${money(-current.netCash)} — проверьте остаток в кассе.` })

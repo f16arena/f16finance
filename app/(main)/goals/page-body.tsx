@@ -88,9 +88,9 @@ type Plan = {
   is_closed: boolean
 }
 
-type DailyAggregate = { date: string; company_id: string | null; revenue: number; expenses: number; checks: number }
-type PriorDaily = { date: string; company_id: string | null; revenue: number; expenses: number }
-type PriorMonthlyRow = { company_id: string | null; month: number; revenue: number; expenses: number; checks: number }
+type DailyAggregate = { date: string; company_id: string | null; revenue: number; expenses: number; off_pnl: number; checks: number }
+type PriorDaily = { date: string; company_id: string | null; revenue: number; expenses: number; off_pnl: number }
+type PriorMonthlyRow = { company_id: string | null; month: number; revenue: number; expenses: number; off_pnl: number; checks: number }
 
 type GoalsData = {
   year: number
@@ -179,18 +179,22 @@ const matchCompany = (rowCompany: string | null, companyId: string | null) => (c
 function computeFacts(daily: DailyAggregate[], companyId: string | null, start: string, end: string) {
   let revenue = 0
   let expenses = 0
+  let offPnl = 0
   let checks = 0
   for (const r of daily) {
     if (r.date < start || r.date > end || !matchCompany(r.company_id, companyId)) continue
     revenue += r.revenue
     expenses += r.expenses
+    offPnl += r.off_pnl
     checks += r.checks
   }
-  const profit = revenue - expenses
+  // Прибыль как в ОПиУ: без покупки оборудования и выплат партнёрам
+  const profit = revenue - expenses + offPnl
   return {
     revenue: Math.round(revenue),
     expenses: Math.round(expenses),
     profit: Math.round(profit),
+    offPnl: Math.round(offPnl),
     checks,
     margin: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0,
   }
@@ -215,7 +219,7 @@ function yoyBase(prior: PriorDaily[], companyId: string | null, start: string, e
   for (const r of prior) {
     if (r.date < from || r.date > until || !matchCompany(r.company_id, companyId)) continue
     revenue += r.revenue
-    expenses += r.expenses
+    expenses += r.expenses - r.off_pnl
   }
   const value = metric === 'revenue' ? revenue : revenue - expenses
   return value > 0 ? { value, from, until } : null
@@ -239,7 +243,7 @@ function seasonalWeights(priorMonthly: PriorMonthlyRow[], metric: 'revenue' | 'p
     if (!matchCompany(r.company_id, companyId)) continue
     const m = r.month - 1
     if (m < 0 || m > 11) continue
-    totals[m] += metric === 'revenue' ? r.revenue : r.revenue - r.expenses
+    totals[m] += metric === 'revenue' ? r.revenue : r.revenue - r.expenses + r.off_pnl
   }
   const sum = totals.reduce((s, v) => s + Math.max(0, v), 0)
   if (sum <= 0) return new Array(12).fill(1 / 12)
@@ -331,7 +335,7 @@ function buildSeries(params: {
     if (r.date < params.start || r.date > params.end || !matchCompany(r.company_id, params.companyId)) continue
     const cur = fact.get(r.date) || { revenue: 0, expenses: 0 }
     cur.revenue += r.revenue
-    cur.expenses += r.expenses
+    cur.expenses += r.expenses - r.off_pnl
     fact.set(r.date, cur)
   }
 
@@ -844,6 +848,12 @@ function MonthGrid({
                     <span className="text-muted-foreground">Прибыль</span>
                     <span className={`font-semibold tabular-nums ${f.profit >= 0 ? 'text-amber-700 dark:text-amber-300' : 'text-rose-700 dark:text-rose-300'}`}>{money(f.profit)}</span>
                   </div>
+                  {f.offPnl > 0 ? (
+                    <div className="flex items-baseline justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span>Остаток после вложений и выплат</span>
+                      <span className="tabular-nums">{money(f.profit - f.offPnl)}</span>
+                    </div>
+                  ) : null}
                   <div className="flex items-baseline justify-between text-xs">
                     <span className="text-muted-foreground">Маржа</span>
                     <span className={`font-semibold ${f.margin >= 0 ? 'text-amber-700 dark:text-amber-300' : 'text-rose-700 dark:text-rose-300'}`}>{f.margin}%</span>
@@ -1357,7 +1367,7 @@ function GoalDialog({
     const scope = outlook ? (companyId ? outlook.companies[companyId] : outlook.org) : null
     const scenarios = scope && outlook ? (key === outlook.month ? scope.outlook?.outlook ?? null : key === outlook.nextMonth ? scope.next : null) : null
     const lastRow = priorMonthly.filter((r) => matchCompany(r.company_id, companyId) && r.month === form.month_idx + 1)
-    const lastYear = lastRow.length ? { revenue: lastRow.reduce((s, r) => s + r.revenue, 0), expense: lastRow.reduce((s, r) => s + r.expenses, 0) } : null
+    const lastYear = lastRow.length ? { revenue: lastRow.reduce((s, r) => s + r.revenue, 0), expense: lastRow.reduce((s, r) => s + r.expenses - r.off_pnl, 0) } : null
     const ytd = computeFacts(data.dailyAggregates, companyId, `${year}-01-01`, data.factEnd).revenue
     const priorYtd = yoyBase(data.priorYearDaily, companyId, `${year}-01-01`, `${year}-12-31`, data.factEnd, 'revenue')
     const growth = priorYtd && ytd > 0 ? ytd / priorYtd.value : null

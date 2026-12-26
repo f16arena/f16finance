@@ -45,6 +45,7 @@ type MonthlyAggregate = {
   online: number
   revenue: number
   expenses: number
+  expenses_off_pnl: number
   profit: number
   margin_pct: number
   checks_count: number
@@ -127,7 +128,8 @@ export default function AnalyticsPage() {
   const totals = useMemo(() => {
     const revenue = months.reduce((s, m) => s + m.revenue, 0)
     const expenses = months.reduce((s, m) => s + m.expenses, 0)
-    const profit = revenue - expenses
+    const profit = months.reduce((s, m) => s + m.profit, 0)
+    const offPnl = months.reduce((s, m) => s + (m.expenses_off_pnl || 0), 0)
     const margin = revenue > 0 ? (profit / revenue) * 100 : 0
     const checks = months.reduce((s, m) => s + m.checks_count, 0)
     const avgCheck = checks > 0 ? revenue / checks : 0
@@ -146,7 +148,7 @@ export default function AnalyticsPage() {
         (worst, m) => (worst.month === null || m.revenue < worst.revenue ? { month: m.month, revenue: m.revenue } : worst),
         { month: null, revenue: 0 },
       )
-    return { revenue, expenses, profit, margin, checks, avgCheck, cash, kaspi, card, prevTotal, yoyPct, best, worst }
+    return { revenue, expenses, profit, offPnl, margin, checks, avgCheck, cash, kaspi, card, prevTotal, yoyPct, best, worst }
   }, [months, previousYear])
 
   // Данные для графика выручки (line) + предыдущий год
@@ -256,6 +258,9 @@ export default function AnalyticsPage() {
                 {fmt(totals.profit)} ₸
               </p>
               <p className="mt-1 text-xs text-muted-foreground">Маржа {totals.margin.toFixed(1)}%</p>
+              {totals.offPnl > 0 ? (
+                <p className="mt-1 text-xs text-muted-foreground">Остаток после вложений и выплат партнёрам {fmt(totals.profit - totals.offPnl)} ₸</p>
+              ) : null}
             </Card>
             <Card className="border-border bg-white dark:bg-white/[0.03] p-3">
               <p className="text-[10px] uppercase tracking-widest text-muted-foreground">Чеков</p>

@@ -1,6 +1,6 @@
 import { calculatePrevPeriod } from '@/lib/reports/period'
 import { getISOWeekKey, getISOWeekStartISO, getMonthKey, getYearKey } from '@/lib/reports/report-dates'
-import { FINANCIAL_GROUP_OPTIONS, resolveFinancialGroup } from '@/lib/core/financial-groups'
+import { createOffPnlMatcher } from '@/lib/core/financial-groups'
 
 export type GroupMode = 'day' | 'week' | 'month' | 'year'
 
@@ -46,6 +46,9 @@ export type TimeAggregation = {
   expenseCash: number
   expenseKaspi: number
   count: number
+  /** См. FinancialTotals */
+  expenseOffPnl?: number
+  pnlProfit?: number
 }
 
 export type AnomalyType = 'income_spike' | 'expense_spike' | 'low_profit' | 'no_data' | 'high_cash_ratio'
@@ -71,6 +74,9 @@ export type CompanyStat = {
   cashExpense: number
   kaspiExpense: number
   transactions: number
+  /** См. FinancialTotals */
+  expenseOffPnl?: number
+  pnlProfit?: number
 }
 
 type IncomeRow = {
@@ -161,8 +167,10 @@ export function aggregateReportFromRows(input: {
   prevTo: string
   dailyIncome: Map<string, number>
   dailyExpense: Map<string, number>
+  /** Часть расходов дня вне ОПиУ (CAPEX, выплаты партнёрам) */
+  dailyOffPnl: Map<string, number>
   /** Итоги точек за базу сравнения */
-  companyStatsPrev: Map<string, { income: number; expense: number; profit: number }>
+  companyStatsPrev: Map<string, { income: number; expense: number; profit: number; expenseOffPnl?: number; pnlProfit?: number }>
   /** Дневной ряд по каждой точке (текущий период) — для мини-графиков дашборда */
   companyDaily: Map<string, Map<string, { income: number; expense: number }>>
 } {
@@ -174,17 +182,7 @@ export function aggregateReportFromRows(input: {
   const totalsCur = emptyTotals()
   const totalsPrev = emptyTotals()
 
-  const offChainGroups = new Set(FINANCIAL_GROUP_OPTIONS.filter((g) => g.kind === 'off_chain').map((g) => g.value as string))
-  const offPnlCache = new Map<string, boolean>()
-  const isOffPnlCategory = (category: string | null) => {
-    const key = String(category || '').trim().toLowerCase()
-    const cached = offPnlCache.get(key)
-    if (cached !== undefined) return cached
-    const group = resolveFinancialGroup(category, input.categoryGroups?.[key] ?? null)
-    const off = offChainGroups.has(group)
-    offPnlCache.set(key, off)
-    return off
-  }
+  const isOffPnlCategory = createOffPnlMatcher(input.categoryGroups)
 
   const expenseByCategoryMap = new Map<string, number>()
   const incomeByCompanyMap = new Map<
@@ -195,7 +193,8 @@ export function aggregateReportFromRows(input: {
   const companyStats = new Map<string, CompanyStat>()
   const dailyIncome = new Map<string, number>()
   const dailyExpense = new Map<string, number>()
-  const companyStatsPrev = new Map<string, { income: number; expense: number; profit: number }>()
+  const dailyOffPnl = new Map<string, number>()
+  const companyStatsPrev = new Map<string, { income: number; expense: number; profit: number; expenseOffPnl?: number; pnlProfit?: number }>()
   const companyDaily = new Map<string, Map<string, { income: number; expense: number }>>()
 
   const companyDay = (companyId: string, date: string) => {
@@ -359,14 +358,20 @@ export function aggregateReportFromRows(input: {
     tgt.expenseCash += cash
     tgt.expenseKaspi += kaspi
     tgt.totalExpense += total
-    if (isOffPnlCategory(r.category)) tgt.expenseOffPnl = (tgt.expenseOffPnl || 0) + total
+    const offPnl = isOffPnlCategory(r.category) ? total : 0
+    tgt.expenseOffPnl = (tgt.expenseOffPnl || 0) + offPnl
     // transactionCount — только строки дохода: делим на него выручку (средняя
     // запись дохода). Расходы в счётчике занижали среднее в разы.
 
-    if (range === 'previous') prevCompany(r.company_id).expense += total
+    if (range === 'previous') {
+      const prev = prevCompany(r.company_id)
+      prev.expense += total
+      prev.expenseOffPnl = (prev.expenseOffPnl || 0) + offPnl
+    }
 
     if (range === 'current') {
       dailyExpense.set(r.date, (dailyExpense.get(r.date) || 0) + total)
+      if (offPnl) dailyOffPnl.set(r.date, (dailyOffPnl.get(r.date) || 0) + offPnl)
       companyDay(r.company_id, r.date).expense += total
 
       const category = r.category || 'Без категории'
@@ -375,6 +380,7 @@ export function aggregateReportFromRows(input: {
       const { key, label, sortISO } = getKey(r.date)
       const bucket = ensureBucket(key, label, sortISO)
       bucket.expense += total
+      bucket.expenseOffPnl = (bucket.expenseOffPnl || 0) + offPnl
       bucket.expenseCash += cash
       bucket.expenseKaspi += kaspi
 
@@ -391,6 +397,7 @@ export function aggregateReportFromRows(input: {
         transactions: 0,
       }
       cs.expense += total
+      cs.expenseOffPnl = (cs.expenseOffPnl || 0) + offPnl
       cs.cashExpense += cash
       cs.kaspiExpense += kaspi
       companyStats.set(r.company_id, cs)
@@ -402,9 +409,11 @@ export function aggregateReportFromRows(input: {
 
   for (const [, stats] of companyStats) {
     stats.profit = stats.income - stats.expense
+    stats.pnlProfit = stats.profit + (stats.expenseOffPnl || 0)
   }
   for (const [, stats] of companyStatsPrev) {
     stats.profit = stats.income - stats.expense
+    stats.pnlProfit = stats.profit + (stats.expenseOffPnl || 0)
   }
 
   const anomalies: Anomaly[] = []
@@ -437,15 +446,16 @@ export function aggregateReportFromRows(input: {
 
   for (const agg of chartDataMap.values()) {
     agg.profit = agg.income - agg.expense
+    agg.pnlProfit = agg.profit + (agg.expenseOffPnl || 0)
     if (agg.income > 0) {
-      const margin = agg.profit / agg.income
+      const margin = agg.pnlProfit / agg.income
       if (margin < 0.05) {
         anomalies.push({
           type: 'low_profit',
           date: agg.label,
           description: `Критически низкая маржа: ${(margin * 100).toFixed(1)}%`,
           severity: 'critical',
-          value: agg.profit,
+          value: agg.pnlProfit,
         })
       } else if (margin < 0.15) {
         anomalies.push({
@@ -453,7 +463,7 @@ export function aggregateReportFromRows(input: {
           date: agg.label,
           description: `Низкая маржа: ${(margin * 100).toFixed(1)}%`,
           severity: 'medium',
-          value: agg.profit,
+          value: agg.pnlProfit,
         })
       }
     }
@@ -486,6 +496,7 @@ export function aggregateReportFromRows(input: {
     prevTo,
     dailyIncome,
     dailyExpense,
+    dailyOffPnl,
     companyStatsPrev,
     companyDaily,
   }

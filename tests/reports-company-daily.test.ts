@@ -48,6 +48,6 @@ test('база сравнения в дневной ряд не попадает
 })
 
 test('итоги точек за прошлый период считаются отдельно, с прибылью', () => {
-  assert.deepEqual(agg.companyStatsPrev.get('arena'), { income: 70_000, expense: 0, profit: 70_000 })
-  assert.deepEqual(agg.companyStatsPrev.get('ramen'), { income: 0, expense: 9_000, profit: -9_000 })
+  assert.deepEqual(agg.companyStatsPrev.get('arena'), { income: 70_000, expense: 0, profit: 70_000, pnlProfit: 70_000 })
+  assert.deepEqual(agg.companyStatsPrev.get('ramen'), { income: 0, expense: 9_000, profit: -9_000, expenseOffPnl: 0, pnlProfit: -9_000 })
 })

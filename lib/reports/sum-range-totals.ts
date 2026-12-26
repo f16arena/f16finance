@@ -1,6 +1,6 @@
 import type { ReportIncomeCalendarRow } from '@/lib/reports/income-calendar-kaspi'
 
-type Exp = { date: string; cash_amount: number | null; kaspi_amount: number | null }
+type Exp = { date: string; category?: string | null; cash_amount: number | null; kaspi_amount: number | null }
 
 function num(v: unknown) {
   if (v == null) return 0
@@ -13,7 +13,9 @@ export function sumIncomeExpenseInRange(
   expenses: Exp[],
   from: string,
   to: string,
-): { totalIncome: number; totalExpense: number; profit: number } {
+  /** Статья вне ОПиУ (createOffPnlMatcher) — для прогноза прибыли */
+  isOffPnl?: (category: string | null | undefined) => boolean,
+): { totalIncome: number; totalExpense: number; expenseOffPnl: number; profit: number } {
   let totalIncome = 0
   for (const r of incomes) {
     if (r.date < from || r.date > to) continue
@@ -24,9 +26,12 @@ export function sumIncomeExpenseInRange(
     totalIncome += cash + kaspi + online + card
   }
   let totalExpense = 0
+  let expenseOffPnl = 0
   for (const r of expenses) {
     if (r.date < from || r.date > to) continue
-    totalExpense += num(r.cash_amount) + num(r.kaspi_amount)
+    const total = num(r.cash_amount) + num(r.kaspi_amount)
+    totalExpense += total
+    if (isOffPnl?.(r.category)) expenseOffPnl += total
   }
-  return { totalIncome, totalExpense, profit: totalIncome - totalExpense }
+  return { totalIncome, totalExpense, expenseOffPnl, profit: totalIncome - totalExpense }
 }

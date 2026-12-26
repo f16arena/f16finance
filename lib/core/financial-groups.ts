@@ -148,3 +148,32 @@ export function resolveFinancialGroup(categoryName: string | null | undefined, e
   }
   return inferFinancialGroup(categoryName)
 }
+
+/**
+ * Единственное правило «что не вычитается из прибыли»: покупка оборудования (CAPEX)
+ * и выплаты партнёрам. Прибыль = доход − расходы без них; остаток = доход − все расходы.
+ * categories — справочник статей организации; статьи не из справочника — по названию.
+ */
+export function createOffPnlMatcher(
+  categories?: Array<{ name: string | null; accounting_group?: string | null }> | Record<string, string | null> | null,
+): (category: string | null | undefined) => boolean {
+  const groups: Record<string, string | null> = {}
+  if (Array.isArray(categories)) {
+    for (const row of categories) {
+      const key = normalizeCategoryName(row.name)
+      if (key) groups[key] = row.accounting_group ?? null
+    }
+  } else if (categories) Object.assign(groups, categories)
+
+  const offChain = new Set<string>(FINANCIAL_GROUP_OPTIONS.filter((g) => g.kind === 'off_chain').map((g) => g.value))
+  const cache = new Map<string, boolean>()
+  return (category) => {
+    const key = normalizeCategoryName(category)
+    let off = cache.get(key)
+    if (off === undefined) {
+      off = offChain.has(resolveFinancialGroup(category, groups[key] ?? null))
+      cache.set(key, off)
+    }
+    return off
+  }
+}

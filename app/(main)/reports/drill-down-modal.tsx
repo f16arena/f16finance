@@ -193,7 +193,7 @@ export function DrillDownModal({
             <span>Расходы: <span className="font-semibold tabular-nums text-rose-600 dark:text-rose-400">{formatMoneyFull(totalExpense)}</span></span>
           )}
           {type === 'profit' && (
-            <span>Прибыль: <span className={`font-semibold tabular-nums ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatMoneyFull(totalIncome - totalExpense)}</span></span>
+            <span>Доходы минус все расходы: <span className={`font-semibold tabular-nums ${totalIncome - totalExpense >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatMoneyFull(totalIncome - totalExpense)}</span></span>
           )}
         </div>
 

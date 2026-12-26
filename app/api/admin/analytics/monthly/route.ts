@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 import { addDaysISO } from '@/lib/core/date'
+import { createOffPnlMatcher } from '@/lib/core/financial-groups'
 import { COUNTED_EXPENSE_FILTER } from '@/lib/domain/expense-status'
 import { splitIncomeKaspiByCalendarDay, type ReportIncomeCalendarRow } from '@/lib/reports/income-calendar-kaspi'
 import { writeSystemErrorLogSafe } from '@/lib/server/audit'
@@ -37,6 +38,8 @@ type MonthlyAggregate = {
   online: number
   revenue: number
   expenses: number
+  /** Часть расходов вне ОПиУ (CAPEX, выплаты партнёрам): в profit не вычитается */
+  expenses_off_pnl: number
   profit: number
   margin_pct: number
   checks_count: number
@@ -143,7 +146,7 @@ export async function GET(req: Request) {
     const buildExpensesQuery = () => {
       let q = supabase
         .from('expenses')
-        .select('date, company_id, cash_amount, kaspi_amount')
+        .select('date, company_id, category, cash_amount, kaspi_amount')
         .gte('date', yearStart)
         .lte('date', yearEnd)
         .or(COUNTED_EXPENSE_FILTER)
@@ -198,6 +201,7 @@ export async function GET(req: Request) {
       online: 0,
       revenue: 0,
       expenses: 0,
+      expenses_off_pnl: 0,
       profit: 0,
       margin_pct: 0,
       checks_count: 0,
@@ -241,10 +245,18 @@ export async function GET(req: Request) {
       }
     }
 
+    const orgId = access.activeOrganization?.id || null
+    let categoriesQ: any = supabase.from('expense_categories').select('name, accounting_group')
+    if (orgId || !access.isSuperAdmin) categoriesQ = categoriesQ.eq('organization_id', orgId || '00000000-0000-0000-0000-000000000000')
+    const { data: categories } = await categoriesQ
+    const isOffPnl = createOffPnlMatcher(categories)
+
     for (const row of (expenses || []) as any[]) {
       const mk = monthKey(String(row.date || ''))
       if (!months[mk]) continue
-      months[mk].expenses += Number(row.cash_amount || 0) + Number(row.kaspi_amount || 0)
+      const total = Number(row.cash_amount || 0) + Number(row.kaspi_amount || 0)
+      months[mk].expenses += total
+      if (isOffPnl(row.category)) months[mk].expenses_off_pnl += total
     }
 
     for (const row of (sales || []) as any[]) {
@@ -261,7 +273,7 @@ export async function GET(req: Request) {
     // Финальные расчёты: profit, margin, avg_check
     for (const m of currentMonths) {
       const agg = months[m]
-      agg.profit = Math.round((agg.revenue - agg.expenses) * 100) / 100
+      agg.profit = Math.round((agg.revenue - agg.expenses + agg.expenses_off_pnl) * 100) / 100
       agg.margin_pct = agg.revenue > 0 ? Math.round((agg.profit / agg.revenue) * 10000) / 100 : 0
       agg.avg_check = agg.checks_count > 0 ? Math.round(agg.revenue / agg.checks_count) : 0
       // round
@@ -271,6 +283,7 @@ export async function GET(req: Request) {
       agg.online = Math.round(agg.online * 100) / 100
       agg.revenue = Math.round(agg.revenue * 100) / 100
       agg.expenses = Math.round(agg.expenses * 100) / 100
+      agg.expenses_off_pnl = Math.round(agg.expenses_off_pnl * 100) / 100
     }
 
     return json({

@@ -135,7 +135,7 @@ AnomalyCard.displayName = 'AnomalyCard'
 export const HEATMAP_DAILY_MAX_DAYS = 93
 export const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 
-export type HeatCell = { key: string; label: string; title: string; from: string; to: string; income: number; expense: number }
+export type HeatCell = { key: string; label: string; title: string; from: string; to: string; income: number; expense: number; offPnl: number }
 
 /**
  * Прибыль по дням (период до 3 месяцев) или по месяцам (дольше) — на весь период.
@@ -143,11 +143,13 @@ export type HeatCell = { key: string; label: string; title: string; from: string
  * (`bg-emerald-500/${n}`), поэтому раньше все клетки были серыми, а карта
  * всегда показывала только 35 дней от начала периода.
  */
-export function ProfitHeatmap({ dateFrom, dateTo, dailyIncome, dailyExpense, onCellClick }: {
+export function ProfitHeatmap({ dateFrom, dateTo, dailyIncome, dailyExpense, dailyOffPnl, onCellClick }: {
   dateFrom: string
   dateTo: string
   dailyIncome: Map<string, number>
   dailyExpense: Map<string, number>
+  /** Вложения и выплаты партнёрам: из прибыли не вычитаются */
+  dailyOffPnl: Map<string, number>
   /** Клик по дню или месяцу — доходы и расходы этого отрезка */
   onCellClick?: (from: string, to: string) => void
 }) {
@@ -160,25 +162,27 @@ export function ProfitHeatmap({ dateFrom, dateTo, dailyIncome, dailyExpense, onC
     const date = addDaysISO(dateFrom, i)
     const income = dailyIncome.get(date) || 0
     const expense = dailyExpense.get(date) || 0
+    const offPnl = dailyOffPnl.get(date) || 0
     if (!byMonth) {
       const title = fromISO(date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
-      cells.push({ key: date, label: String(Number(date.slice(8))), title, from: date, to: date, income, expense })
+      cells.push({ key: date, label: String(Number(date.slice(8))), title, from: date, to: date, income, expense, offPnl })
       continue
     }
     const key = date.slice(0, 7)
     let cell = monthIndex.get(key)
     if (!cell) {
       const name = fromISO(`${key}-01`).toLocaleDateString('ru-RU', { month: 'short', year: 'numeric' })
-      cell = { key, label: name, title: name, from: date, to: date, income: 0, expense: 0 }
+      cell = { key, label: name, title: name, from: date, to: date, income: 0, expense: 0, offPnl: 0 }
       monthIndex.set(key, cell)
       cells.push(cell)
     }
     cell.income += income
     cell.expense += expense
+    cell.offPnl += offPnl
     cell.to = date
   }
 
-  const maxAbs = cells.reduce((m, c) => Math.max(m, Math.abs(c.income - c.expense)), 0)
+  const maxAbs = cells.reduce((m, c) => Math.max(m, Math.abs(c.income - c.expense + c.offPnl)), 0)
   const leadingBlanks = byMonth ? 0 : (fromISO(dateFrom).getDay() + 6) % 7
 
   const cellStyle = (profit: number): React.CSSProperties | undefined => {
@@ -196,7 +200,7 @@ export function ProfitHeatmap({ dateFrom, dateTo, dailyIncome, dailyExpense, onC
         ))}
         {Array.from({ length: leadingBlanks }, (_, i) => <div key={`blank-${i}`} />)}
         {cells.map((cell) => {
-          const profit = cell.income - cell.expense
+          const profit = cell.income - cell.expense + cell.offPnl
           return (
             <button
               type="button"
