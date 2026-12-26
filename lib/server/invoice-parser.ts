@@ -610,7 +610,7 @@ export function buildInvoiceConfirmationText(
 
   lines.push('')
   if (check.diff === 0) lines.push(`✅ Строки сходятся с «Итого»: ${money(check.lines_total)}`)
-  if (check.extra_total) lines.push(`➕ ${escapeHtml(check.extra_name || 'Доп. расход')}: ${money(check.extra_total)} — в приёмку не входит, внесите отдельным расходом`)
+  if (check.extra_total) lines.push(`➕ ${escapeHtml(check.extra_name || 'Доп. расход')}: ${money(check.extra_total)} — бот в закупку не добавляет. Чтобы распределить на товары, загрузите фото на сайте`)
   if (check.diff) lines.push(`🔴 Строки не сходятся с «Итого»: в накладной ${money(check.invoice_total || 0)}, по строкам ${money(check.lines_total)}`)
   if (check.bad_lines.length > 0) lines.push(`🔴 Проверьте количество и цену: ${escapeHtml(check.bad_lines.join('; '))}`)
   if (doubtful.length + missing.length > 0) {

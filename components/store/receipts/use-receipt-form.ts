@@ -18,6 +18,7 @@ import {
   parseMoney,
   parseQty,
   parseUnitCost,
+  withExtraCost,
 } from '@/lib/store/receipts/format'
 
 type ReceiptsData = NonNullable<ReceiptsResponse['data']>
@@ -72,6 +73,8 @@ export function useReceiptForm({
   // Ошибка ИИ — отдельно от общей: та внизу длинного окна, у кнопки её не видно.
   const [aiError, setAiError] = useState<string | null>(null)
   const [aiParseResult, setAiParseResult] = useState<AiParseResult | null>(null)
+  // Доп. расход из накладной (доставка) делим на товары; снято — владелец внесёт его сам.
+  const [spreadExtra, setSpreadExtra] = useState(true)
   const [comment, setComment] = useState('')
   const [lines, setLines] = useState<ReceiptLine[]>([emptyLine()])
   const [quickQuery, setQuickQuery] = useState('')
@@ -747,6 +750,7 @@ export function useReceiptForm({
       const json = await response.json().catch(() => null)
       if (!response.ok || !json?.ok || !json?.data) throw new Error(json?.error || 'ИИ не смог распознать накладную')
       const normalized = json.data as AiParseResult
+      setSpreadExtra(true)
       setAiParseResult({
         ...normalized,
         items: (normalized.items || []).map((item) => ({
@@ -792,12 +796,13 @@ export function useReceiptForm({
       setExpenseCategoryId(aiParseResult.cogs_suggestion.recommended_category_id)
     }
 
+    const extraCost = spreadExtra ? aiParseResult.totals?.extra_total || 0 : 0
     const parsedLines = (aiParseResult.items || [])
       .map((item) => ({ ...item, resolved_item_id: item.manual_item_id }))
       .filter((item) => item.resolved_item_id && Number(item.quantity || 0) > 0)
       .map((item) => {
         const catalog = (data?.items || []).find((row) => row.id === item.resolved_item_id)
-        const unitCost = Number(item.unit_cost || 0)
+        const unitCost = withExtraCost(Number(item.unit_cost || 0), aiParseResult.totals?.lines_total || 0, extraCost)
         const lastUnit = item.last_unit_cost != null ? Number(item.last_unit_cost) : null
         const lastSale = item.last_sale_price != null ? Number(item.last_sale_price) : null
         const fallbackCost = String(catalog?.default_purchase_price || '')
@@ -919,7 +924,7 @@ export function useReceiptForm({
     expenseCategoryId, setExpenseCategoryId,
     paymentMethod, setPaymentMethod, paymentMode, setPaymentMode,
     paymentReceiptFileUrl, uploadingPaymentReceipt, isConsignment, setIsConsignment,
-    dueDate, setDueDate, uploadingInvoice, aiParsing, aiError, aiParseResult,
+    dueDate, setDueDate, uploadingInvoice, aiParsing, aiError, aiParseResult, spreadExtra, setSpreadExtra,
     comment, setComment, lines,
     quickQuery, setQuickQuery, repeatMode, setRepeatMode, quickError, setQuickError, quickInputRef,
     templateName, setTemplateName, savedTemplates,

@@ -15,7 +15,7 @@ import type { InventoryItem } from '@/components/store/receipts/types'
 export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: InventoryItem[] }) {
   const {
     aiParseResult, aiParsing, runAiInvoiceParse, applyAiParseResult, applyAiCogsCategory,
-    applySpecificCogsCategory, setAiManualItem, cogsConfidenceLabel, cogsConfidenceClass,
+    applySpecificCogsCategory, setAiManualItem, spreadExtra, setSpreadExtra, cogsConfidenceLabel, cogsConfidenceClass,
   } = form
   const { can } = useCapabilities()
   const [creatingIndex, setCreatingIndex] = useState<number | null>(null)
@@ -62,9 +62,19 @@ export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: Inv
         <>
           <p className="mt-1 font-medium">Сумма строк сходится с «Итого»: {formatMoney(totals.lines_total)}</p>
           {totals.extra_total ? (
-            <p className="mt-1 text-foreground">
-              Ещё в накладной {formatMoney(totals.extra_total)}: {totals.extra_name || 'доп. расход'}. Это не товар, в приёмку не войдёт. Внесите отдельным расходом.
-            </p>
+            <div className="mt-2 text-foreground">
+              <p>Ещё в накладной {formatMoney(totals.extra_total)}: {totals.extra_name || 'доп. расход'}.</p>
+              <label className="mt-1 flex items-center gap-2 font-medium">
+                <input type="checkbox" checked={spreadExtra} onChange={(event) => setSpreadExtra(event.target.checked)} />
+                Распределить {formatMoney(totals.extra_total)} на товары
+              </label>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {spreadExtra
+                  ? `Закупка каждого товара вырастет на ${((totals.extra_total / totals.lines_total) * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%, приёмка будет на ${formatMoney(totals.lines_total + totals.extra_total)}. Отдельным расходом эту сумму не вносите.`
+                  : 'В приёмку эта сумма не войдёт. Внесите её отдельным расходом.'}
+                {' '}Поменяли галочку — нажмите «Применить в форму» ещё раз.
+              </p>
+            </div>
           ) : null}
         </>
       ) : totals?.diff != null ? (

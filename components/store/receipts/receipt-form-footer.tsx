@@ -8,11 +8,12 @@ import type { ReceiptForm } from '@/components/store/receipts/use-receipt-form'
 
 /** Итог и «Провести» всегда на виду: форма длинная, сумму не надо искать внизу. */
 export function ReceiptFormFooter({ form, error }: { form: ReceiptForm; error: string | null }) {
-  const { returnTotal, receiptTotal, saveDraft, saving, loading, aiParseResult } = form
+  const { returnTotal, receiptTotal, saveDraft, saving, loading, aiParseResult, spreadExtra } = form
   // «Итого» с бумаги против формы: ловит 24 вместо 30 и пропущенную строку до проведения.
   // Сошлось с точностью до округления цены за штуку — сравниваем со строками, иначе копейки дадут ложную тревогу.
   const totals = aiParseResult?.totals ?? null
-  const invoiceTotal = (totals?.diff === 0 ? totals.lines_total : totals?.invoice_total) ?? null
+  const extra = spreadExtra ? totals?.extra_total || 0 : 0
+  const invoiceTotal = (totals?.diff === 0 ? totals.lines_total + extra : totals?.invoice_total) ?? null
   const missing = invoiceTotal == null ? 0 : invoiceTotal - (receiptTotal + returnTotal)
 
   return (

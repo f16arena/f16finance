@@ -48,6 +48,15 @@ export function parseUnitCost(value: string) {
   return Math.round((numeric + Number.EPSILON) * 10000) / 10000
 }
 
+/**
+ * Доставка и доп. расходы входят в себестоимость товара: делим их на строки
+ * накладной по сумме, то есть каждая закупочная цена растёт на один процент.
+ */
+export function withExtraCost(unitCost: number, linesTotal: number, extra: number) {
+  if (!(unitCost > 0) || !(linesTotal > 0) || !(extra > 0)) return unitCost
+  return Math.round(unitCost * (1 + extra / linesTotal) * 10000) / 10000
+}
+
 export function parseQty(value: string) {
   const numeric = Number(String(value).replace(',', '.').trim())
   if (!Number.isFinite(numeric)) return 0

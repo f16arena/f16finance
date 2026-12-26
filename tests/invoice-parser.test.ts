@@ -169,7 +169,7 @@ test('доп. расход под таблицей объясняет разни
   const ok = checkInvoiceTotals(parsed)
   assert.deepEqual([ok.diff, ok.extra_total, ok.extra_name], [0, 3000, 'Дополнительный расход'])
   const text = buildInvoiceConfirmationText(matchInvoiceItems(parsed.items, catalog, []), parsed, 'Склад')
-  assert.ok(text.includes('внесите отдельным расходом') && !text.includes('🔴'))
+  assert.ok(text.includes('распределить на товары') && !text.includes('🔴'))
 
   const wrong = checkInvoiceTotals(normalizeParsedInvoice({ ...raw, invoice_total: 25800 }))
   assert.deepEqual([wrong.diff, wrong.extra_total], [4200, null])
