@@ -73,7 +73,7 @@ export async function GET(request: Request) {
   for (const bd of birthdayOps) {
     // 2.1) Личное поздравление имениннику
     try {
-      await sendTelegramMessage(bd.chat, pickGreeting(bd.displayName), { parseMode: 'HTML' })
+      await sendTelegramMessage(bd.chat, pickGreeting(bd.displayName), { parseMode: 'HTML', evenIfMuted: true })
       sent.push({ name: bd.displayName, chat: bd.chat })
     } catch (e: any) {
       console.error(`[birthday] personal failed for ${bd.displayName}:`, e?.message)
@@ -86,7 +86,7 @@ export async function GET(request: Request) {
         await sendTelegramMessage(
           ownerChatId,
           `🎂 Сегодня день рождения у <b>${bd.displayName}</b>. Команде разосланы напоминания, личное поздравление отправлено. Не забудь поздравить голосом / купить торт / выдать бонус.`,
-          { parseMode: 'HTML' },
+          { parseMode: 'HTML', evenIfMuted: true },
         )
       } catch {}
     }
@@ -102,7 +102,7 @@ export async function GET(request: Request) {
         await sendTelegramMessage(
           teammateChat,
           `🎂 Сегодня день рождения у <b>${bd.displayName}</b>!\n\nНе забудь поздравить — позвони / напиши / лично подойди. Маленькое внимание = большая радость для коллеги.`,
-          { parseMode: 'HTML' },
+          { parseMode: 'HTML', evenIfMuted: true },
         )
         notified++
       } catch {}

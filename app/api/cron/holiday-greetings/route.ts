@@ -65,7 +65,7 @@ export async function GET(request: Request) {
     if (!chat) continue
 
     try {
-      await sendTelegramMessage(chat, holiday.greeting.replace('{name}', displayName), { parseMode: 'HTML' })
+      await sendTelegramMessage(chat, holiday.greeting.replace('{name}', displayName), { parseMode: 'HTML', evenIfMuted: true })
       sent.push({ name: displayName })
       const orgId = op.organization_id || null
       sentByOrg.set(orgId, (sentByOrg.get(orgId) || 0) + 1)
@@ -83,7 +83,7 @@ export async function GET(request: Request) {
       await sendTelegramMessage(
         t.chatId,
         `${holiday.emoji} Сегодня <b>${holiday.name}</b>. Команде разослано поздравление (${count} человек).`,
-        { parseMode: 'HTML' },
+        { parseMode: 'HTML', evenIfMuted: true },
       )
     } catch {}
   }

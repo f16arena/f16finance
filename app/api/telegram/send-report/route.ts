@@ -131,7 +131,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const result = await sendTelegramMessage(chatId, lines.join('\n'))
+  const result = await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 500 })
   }

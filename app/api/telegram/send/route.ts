@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     const supabase = hasAdminSupabaseCredentials() ? createAdminSupabaseClient() : requestClient
 
     const core = `<b>📨 Сообщение от команды</b>\n\n${escapeTelegramHtml(text)}`
-    const result = await sendTelegramMessage(chatId, core)
+    const result = await sendTelegramMessage(chatId, core, { evenIfMuted: true })
     if (!result.ok) {
       console.error('Task telegram send error', result.error)
       await writeNotificationLog(supabase, {

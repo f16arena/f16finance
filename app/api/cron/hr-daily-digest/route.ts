@@ -13,6 +13,7 @@
 
 import { NextResponse } from 'next/server'
 
+import { isTelegramChatMuted } from '@/lib/core/telegram-mute'
 import { createAdminSupabaseClient, hasAdminSupabaseCredentials } from '@/lib/server/supabase'
 import { verifyCronRequest } from '@/lib/server/cron-auth'
 
@@ -42,7 +43,7 @@ function yearsSince(iso: string, today: Date): number {
 
 async function sendTelegram(chatId: string, text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN
-  if (!token) return
+  if (!token || isTelegramChatMuted(chatId)) return
   try {
     await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',

@@ -76,7 +76,7 @@ export async function GET(req: Request) {
       lines.push('')
       lines.push(`<i>... и ещё ${overdue.length - 20}</i>`)
     }
-    await sendTelegramMessage(chatId, lines.join('\n'), { parseMode: 'HTML' })
+    await sendTelegramMessage(chatId, lines.join('\n'), { parseMode: 'HTML', evenIfMuted: true })
     return { sent: true, count: overdue.length, total: totalSum }
   }
 

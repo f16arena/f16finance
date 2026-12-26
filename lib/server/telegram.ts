@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { isTelegramChatMuted } from '@/lib/core/telegram-mute'
 import { ordaTelegramFrame } from '@/lib/telegram/message-kit'
 import { sendTelegramMessage } from '@/lib/telegram/send'
 
@@ -17,7 +18,7 @@ export async function sendTelegram(
 ): Promise<void> {
   const token = BOT_TOKEN
   const chat = chatId
-  if (!token || !chat) return
+  if (!token || !chat || isTelegramChatMuted(chat)) return
 
   const url = `https://api.telegram.org/bot${token}/sendMessage`
   await fetch(url, {

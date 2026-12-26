@@ -424,7 +424,7 @@ async function handleTopOperators(chatId: number, companyIds: string[] | null = 
     }
   }
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 async function handleForecast(chatId: number, companyIds: string[] | null = null) {
@@ -494,7 +494,7 @@ async function handleForecast(chatId: number, companyIds: string[] | null = null
     `<i>Подробный AI-анализ доступен на странице /forecast в системе</i>`,
   ]
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 async function handleCompare(chatId: number, companyIds: string[] | null = null) {
@@ -534,7 +534,7 @@ async function handleCompare(chatId: number, companyIds: string[] | null = null)
     `Изменение: <b>${sign}${fmtMoney(diff)}</b> (${sign}${pct.toFixed(1)}%)`,
   ]
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 async function handleMyStats(chatId: number, operatorId: string, operatorName: string, companyIds: string[] | null = null) {
@@ -604,7 +604,7 @@ async function handleMyStats(chatId: number, operatorId: string, operatorName: s
     rank > 0 ? `🏆 Место в рейтинге: <b>${rank} из ${total}</b>` : '',
   ].filter(Boolean)
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 async function handleMyShifts(chatId: number, operatorId: string, operatorName: string) {
@@ -644,7 +644,7 @@ async function handleMyShifts(chatId: number, operatorId: string, operatorName: 
     }
   }
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 async function buildOnShiftText(companyIds: string[] | null = null) {
@@ -839,7 +839,7 @@ async function handleCashFlow(chatId: number, companyIds: string[] | null = null
     }
   }
 
-  await sendTelegramMessage(chatId, lines.join('\n'))
+  await sendTelegramMessage(chatId, lines.join('\n'), { evenIfMuted: true })
 }
 
 // ─── Task/shift types (unchanged from original) ───────────────────────────────

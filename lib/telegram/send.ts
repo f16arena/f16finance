@@ -1,11 +1,15 @@
 import 'server-only'
 
+import { isTelegramChatMuted } from '@/lib/core/telegram-mute'
 import { ordaTelegramFrame } from '@/lib/telegram/message-kit'
 
 export type TelegramSendOptions = {
   parseMode?: 'HTML' | 'Markdown'
   /** Не оборачивать в брендированный шаблон (редко: сырой HTML без рамки) */
   skipFrame?: boolean
+  /** Слать и в отключённый чат: ответ на команду, кнопка на сайте или одно из
+   *  оставленных владельцем сообщений (праздники, дни рождения, долги поставщикам) */
+  evenIfMuted?: boolean
   replyMarkup?: Record<string, unknown>
 }
 
@@ -14,6 +18,9 @@ export async function sendTelegramMessage(
   text: string,
   options?: TelegramSendOptions,
 ): Promise<{ ok: boolean; error?: string }> {
+  if (!options?.evenIfMuted && isTelegramChatMuted(chatId)) {
+    return { ok: false, error: 'Уведомления в этот чат отключены' }
+  }
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) return { ok: false, error: 'TELEGRAM_BOT_TOKEN не настроен' }
 
