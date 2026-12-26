@@ -158,3 +158,39 @@ test('поставщика без имени узнаём по знакомым 
   assert.equal(findSupplierIdByMemory(items, [...known, memory('s2', 'Мол чай')]), null)
   assert.equal(findSupplierIdByMemory(items, known.slice(2)), null)
 })
+
+test('доп. расход под таблицей объясняет разницу, но не прячет ошибку в строках', () => {
+  const raw = {
+    items: [{ invoice_name: 'Рис', quantity_text: '18', unit_cost: 1200, total_cost: 21600 }],
+    invoice_total: '24 600',
+    extra_charges: [{ name: 'Дополнительный расход', amount: '3 000' }],
+  }
+  const parsed = normalizeParsedInvoice(raw)
+  const ok = checkInvoiceTotals(parsed)
+  assert.deepEqual([ok.diff, ok.extra_total, ok.extra_name], [0, 3000, 'Дополнительный расход'])
+  const text = buildInvoiceConfirmationText(matchInvoiceItems(parsed.items, catalog, []), parsed, 'Склад')
+  assert.ok(text.includes('внесите отдельным расходом') && !text.includes('🔴'))
+
+  const wrong = checkInvoiceTotals(normalizeParsedInvoice({ ...raw, invoice_total: 25800 }))
+  assert.deepEqual([wrong.diff, wrong.extra_total], [4200, null])
+  const inside = checkInvoiceTotals(normalizeParsedInvoice({ ...raw, invoice_total: 21600 }))
+  assert.deepEqual([inside.diff, inside.extra_total], [0, null])
+})
+
+test('другой заводской штрихкод требует проверки, внутренний код — нет', () => {
+  const items = [...catalog, { id: 'd', name: 'Чай', barcode: 'ST-15', unit: 'шт', default_purchase_price: 100 }]
+  const base = matchInvoiceItems([line('Сникерс', 1, 485, '4607065730999'), line('Ассам', 1, 100, '6925303730574')], items, [])
+  const [other, internal] = applyAiPicks(base, items, [
+    { row: 0, item: 0, confidence: 'high' },
+    { row: 1, item: 3, confidence: 'high' },
+  ])
+  assert.equal(other.match_confidence, 'low')
+  assert.ok(other.match_note?.includes('4607065730999') && other.match_note.includes('4607065730109'))
+  assert.equal(internal.match_confidence, 'high')
+})
+
+test('штрихкод с пробелами находит товар', () => {
+  const [row] = matchInvoiceItems([line('Что-то', 1, 485, '4 607065 730109')], catalog, [])
+  assert.equal(row.matched_item_id, 'a')
+  assert.equal(row.match_source, 'barcode')
+})

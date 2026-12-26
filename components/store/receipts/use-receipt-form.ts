@@ -846,6 +846,30 @@ export function useReceiptForm({
     })
   }
 
+  /** Новый товар каталога из строки накладной. Возвращает текст ошибки или null. */
+  const createItemFromAiRow = async (
+    index: number,
+    payload: { name: string; barcode: string; default_purchase_price: number; sale_price: number; requires_expiry: boolean },
+  ): Promise<string | null> => {
+    const companyId = storeCompanyId || (data?.locations || []).find((l) => l.id === locationId)?.company_id || ''
+    if (!companyId) return 'Выберите точку-магазин в шапке: товар создаётся в конкретной точке.'
+    try {
+      const response = await fetch('/api/admin/inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'createItem', company_id: companyId, payload: { ...payload, unit: 'шт', item_type: 'product' } }),
+      })
+      const json = await response.json().catch(() => null)
+      if (!response.ok || !json?.data?.id) throw new Error(json?.message || json?.error || 'Не удалось создать товар')
+      invalidateStoreCaches()
+      await reload()
+      setAiManualItem(index, String(json.data.id))
+      return null
+    } catch (err: any) {
+      return err?.message || 'Не удалось создать товар'
+    }
+  }
+
   const applyAiCogsCategory = () => {
     const categoryId = aiParseResult?.cogs_suggestion?.recommended_category_id || ''
     if (!categoryId) return
@@ -909,7 +933,7 @@ export function useReceiptForm({
     saveTemplate, applyTemplate, deleteTemplate,
     applyBulkMarkupPercent, applyBulkSalePrice, exportCsv,
     uploadInvoice, uploadPaymentReceipt, runAiInvoiceParse, applyAiParseResult,
-    setAiManualItem, applyAiCogsCategory, applySpecificCogsCategory,
+    setAiManualItem, createItemFromAiRow, applyAiCogsCategory, applySpecificCogsCategory,
     cogsConfidenceLabel, cogsConfidenceClass, cogsExpenseCategories,
     clearBasics,
   }

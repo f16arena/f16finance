@@ -3,6 +3,7 @@ export type InventoryLocation = {
   name: string
   code: string | null
   location_type: 'warehouse' | 'point_display'
+  company_id?: string | null
 }
 
 export type InventorySupplier = {
@@ -147,7 +148,7 @@ export type AiParseResult = {
   matched_count: number
   unmatched_count: number
   /** Сверка с «Итого» на бумаге. */
-  totals?: { invoice_total: number | null; lines_total: number; diff: number | null; bad_lines: string[] } | null
+  totals?: { invoice_total: number | null; lines_total: number; diff: number | null; bad_lines: string[]; extra_total?: number | null; extra_name?: string | null } | null
   match_error?: string | null
   cogs_suggestion?: {
     recommended_category_id: string | null

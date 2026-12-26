@@ -25,6 +25,9 @@ export type ParsedInvoice = {
   invoice_date: string | null
   /** «Итого» с бумаги — для сверки с суммой строк. */
   invoice_total?: number | null
+  /** Доставка, доп. расход и прочее под таблицей: в «к оплате» входит, а товаром не является. */
+  extra_total?: number | null
+  extra_name?: string | null
   raw_text: string | null
 }
 
@@ -144,13 +147,14 @@ const READ_RULES = `Прочитай накладную поставщика и 
    boxes — число из отдельной колонки ящиков или коробок, если она есть, иначе null.
    unit_cost — цена из колонки цены. total_cost — последняя, полная сумма строки (с НДС, если он выделен). vat_amount — сумма НДС строки, если есть такая колонка, иначе null.
 3. invoice_name — текст из колонки товара этой строки, дословно. Заголовок документа, номер накладной и раздел таблицы — не название. Фото может быть повёрнуто набок: читай по направлению текста. Не можешь прочитать название — "?".
-4. invoice_total — полная сумма из строки «Итого» / «Всего» (с НДС, если он выделен). На фото несколько накладных — сложи их итоги. Нет такой строки — null.
+4. invoice_total — полная сумма из строки «Итого» / «Всего» (с НДС, если он выделен). На фото несколько накладных — сложи их итоги. Нет такой строки — null. Если ниже есть «Итого к оплате» с доставкой или другими расходами — бери его.
+   extra_charges — напечатанные вне таблицы товаров суммы, которые прибавлены к оплате: доставка, дополнительный расход, услуги. НДС, скидки, долги и промежуточные итоги сюда не входят. Нет таких — [].
 5. Цены в тенге. Если цена не указана — 0. Языки: русский, казахский.
 6. invoice_number — только если номер напечатан, иначе null.
 7. supplier_name и supplier_bin (12 цифр БИН/ИИН) — поставщика, а не покупателя. Не напечатано — null.
 
 Формат:
-{"items":[{"invoice_name":"...","quantity_text":"1","boxes":null,"unit_cost":0,"vat_amount":null,"total_cost":0,"barcode":null}],"supplier_name":null,"supplier_bin":null,"invoice_number":null,"invoice_date":"YYYY-MM-DD или null","invoice_total":null}`
+{"items":[{"invoice_name":"...","quantity_text":"1","boxes":null,"unit_cost":0,"vat_amount":null,"total_cost":0,"barcode":null}],"supplier_name":null,"supplier_bin":null,"invoice_number":null,"invoice_date":"YYYY-MM-DD или null","invoice_total":null,"extra_charges":[{"name":"...","amount":0}]}`
 
 const round2 = (value: number) => Math.round(value * 100) / 100
 
@@ -201,6 +205,9 @@ export function normalizeParsedInvoice(raw: any): ParsedInvoice {
     })
     .filter((item: ParsedInvoiceItem) => item.invoice_name && item.quantity > 0)
   const date = toText(raw?.invoice_date)
+  const extras = (Array.isArray(raw?.extra_charges) ? raw.extra_charges : [])
+    .map((it: any) => ({ name: toText(it?.name), amount: toNumber(it?.amount) }))
+    .filter((it: { amount: number }) => it.amount > 0)
   return {
     items,
     supplier_name: toText(raw?.supplier_name),
@@ -208,6 +215,8 @@ export function normalizeParsedInvoice(raw: any): ParsedInvoice {
     invoice_number: toText(raw?.invoice_number),
     invoice_date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
     invoice_total: toNumber(raw?.invoice_total) || null,
+    extra_total: round2(extras.reduce((sum: number, it: { amount: number }) => sum + it.amount, 0)) || null,
+    extra_name: extras.map((it: { name: string | null }) => it.name).filter(Boolean).join(', ') || null,
     raw_text: null,
   }
 }
@@ -272,8 +281,11 @@ export async function parseInvoiceWithGPT(dataUrl: string): Promise<ParsedInvoic
 export type InvoiceTotalsCheck = {
   invoice_total: number | null
   lines_total: number
-  /** Итого минус сумма строк; null — на бумаге нет «Итого». */
+  /** Итого минус сумма строк (и доп. расход, если он объясняет разницу); null — на бумаге нет «Итого». */
   diff: number | null
+  /** Доп. расход с бумаги — только когда именно он и есть вся разница. */
+  extra_total: number | null
+  extra_name: string | null
   /** Строки, где количество × цена не равно сумме. */
   bad_lines: string[]
 }
@@ -282,14 +294,21 @@ export type InvoiceTotalsCheck = {
 const roundingTolerance = (quantity: number) => Math.max(1, quantity * 0.005 + 0.01)
 
 /** Сверка с бумагой: ловит неверно прочитанное количество и пропущенные строки. */
-export function checkInvoiceTotals(invoice: Pick<ParsedInvoice, 'items' | 'invoice_total'>): InvoiceTotalsCheck {
+export function checkInvoiceTotals(invoice: Pick<ParsedInvoice, 'items' | 'invoice_total' | 'extra_total' | 'extra_name'>): InvoiceTotalsCheck {
   const linesTotal = Math.round(invoice.items.reduce((sum, it) => sum + it.quantity * it.unit_cost, 0) * 100) / 100
   const total = invoice.invoice_total || null
   const diff = total == null ? null : Math.round((total - linesTotal) * 100) / 100
+  const tolerance = roundingTolerance(invoice.items.reduce((sum, it) => sum + it.quantity, 0))
+  const matches = diff != null && Math.abs(diff) < tolerance
+  // Доп. расход засчитываем, только если он закрывает разницу целиком: иначе он спрятал бы ошибку в строках.
+  const extra = invoice.extra_total || 0
+  const explained = !matches && diff != null && extra > 0 && Math.abs(diff - extra) < tolerance
   return {
     invoice_total: total,
     lines_total: linesTotal,
-    diff: diff != null && Math.abs(diff) < roundingTolerance(invoice.items.reduce((sum, it) => sum + it.quantity, 0)) ? 0 : diff,
+    diff: matches || explained ? 0 : diff,
+    extra_total: explained ? extra : null,
+    extra_name: explained ? invoice.extra_name || null : null,
     bad_lines: invoice.items
       .filter((it) => it.line_mismatch || (it.unit_cost > 0 && Math.abs(it.quantity * it.unit_cost - it.total_cost) >= roundingTolerance(it.quantity)))
       .map((it) => it.invoice_name),
@@ -302,6 +321,12 @@ export function checkInvoiceTotals(invoice: Pick<ParsedInvoice, 'items' | 'invoi
  */
 export function invoiceNameKey(name: unknown) {
   return String(name || '').toLowerCase().replace(/ё/g, 'е').replace(/[×х](?=\s*\d)/g, 'x').replace(/\s+/g, '')
+}
+
+/** Заводской штрихкод (EAN/UPC) без пробелов и ведущих нулей; внутренние коды магазина — null. */
+function factoryBarcode(value: unknown): string | null {
+  const text = String(value ?? '').replace(/[\s-]/g, '')
+  return /^(\d{8}|\d{12,14})$/.test(text) ? text.replace(/^0+/, '') || null : null
 }
 
 /**
@@ -318,6 +343,11 @@ export function matchInvoiceItems(
 ): MatchedInvoiceItem[] {
   const supplierId = context?.supplierId || null
   const barcodeMap = new Map(inventoryItems.map((it) => [it.barcode, it]))
+  const factoryMap = new Map<string, InventoryItemShort>()
+  for (const it of inventoryItems) {
+    const code = factoryBarcode(it.barcode)
+    if (code) factoryMap.set(code, it)
+  }
   const nameMap = new Map(inventoryItems.map((it) => [invoiceNameKey(it.name), it]))
 
   // Build two maps: supplier-specific and global (supplier_id IS NULL).
@@ -338,7 +368,7 @@ export function matchInvoiceItems(
   return parsedItems.map((item) => {
     // 1. Barcode match — strongest signal.
     if (item.barcode) {
-      const found = barcodeMap.get(item.barcode)
+      const found = barcodeMap.get(item.barcode) || factoryMap.get(factoryBarcode(item.barcode) || '')
       if (found) {
         return { ...item, matched_item_id: found.id, matched_item_name: found.name, match_source: 'barcode' as const }
       }
@@ -444,11 +474,20 @@ export function applyAiPicks(
     set.add(invoiceNameKey(it.invoice_name))
     names.set(it.matched_item_id, set)
   }
-  return result.map((it) =>
-    it.match_source === 'gpt' && it.matched_item_id && (names.get(it.matched_item_id)?.size || 0) > 1
-      ? { ...it, match_confidence: 'low' as const, match_note: 'Один товар выбран для разных строк' }
-      : it,
-  )
+  const catalogById = new Map(inventoryItems.map((it) => [it.id, it]))
+  return result.map((it) => {
+    if (it.match_source !== 'gpt' || !it.matched_item_id) return it
+    const notes: string[] = []
+    // Разные заводские штрихкоды — обычно другой вкус или фасовка, хотя название похоже.
+    const catalogBarcode = catalogById.get(it.matched_item_id)?.barcode
+    const paper = factoryBarcode(it.barcode)
+    const known = factoryBarcode(catalogBarcode)
+    if (paper && known && paper !== known) notes.push(`Другой штрихкод: в накладной ${it.barcode}, у товара ${catalogBarcode}`)
+    if ((names.get(it.matched_item_id)?.size || 0) > 1) notes.push('Один товар выбран для разных строк')
+    if (notes.length === 0) return it
+    if (it.match_note && it.match_note !== 'ИИ не уверен') notes.push(it.match_note)
+    return { ...it, match_confidence: 'low' as const, match_note: notes.join('. ') }
+  })
 }
 
 /**
@@ -571,7 +610,8 @@ export function buildInvoiceConfirmationText(
 
   lines.push('')
   if (check.diff === 0) lines.push(`✅ Строки сходятся с «Итого»: ${money(check.lines_total)}`)
-  else if (check.diff != null) lines.push(`🔴 Строки не сходятся с «Итого»: в накладной ${money(check.invoice_total || 0)}, по строкам ${money(check.lines_total)}`)
+  if (check.extra_total) lines.push(`➕ ${escapeHtml(check.extra_name || 'Доп. расход')}: ${money(check.extra_total)} — в приёмку не входит, внесите отдельным расходом`)
+  if (check.diff) lines.push(`🔴 Строки не сходятся с «Итого»: в накладной ${money(check.invoice_total || 0)}, по строкам ${money(check.lines_total)}`)
   if (check.bad_lines.length > 0) lines.push(`🔴 Проверьте количество и цену: ${escapeHtml(check.bad_lines.join('; '))}`)
   if (doubtful.length + missing.length > 0) {
     lines.push('Чтобы принять накладную целиком, загрузите фото на сайте: «Магазин → Приёмка».')

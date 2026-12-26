@@ -1,9 +1,12 @@
 'use client'
 
-import { Loader2, Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import { Loader2, Plus, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
+import { ReceiptAiNewItem } from '@/components/store/receipts/receipt-ai-new-item'
+import { useCapabilities } from '@/lib/client/use-capabilities'
 import type { ReceiptForm } from '@/components/store/receipts/use-receipt-form'
 import { formatMoney } from '@/lib/core/format'
 import type { InventoryItem } from '@/components/store/receipts/types'
@@ -14,6 +17,8 @@ export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: Inv
     aiParseResult, aiParsing, runAiInvoiceParse, applyAiParseResult, applyAiCogsCategory,
     applySpecificCogsCategory, setAiManualItem, cogsConfidenceLabel, cogsConfidenceClass,
   } = form
+  const { can } = useCapabilities()
+  const [creatingIndex, setCreatingIndex] = useState<number | null>(null)
   if (!aiParseResult) return null
 
   const learned = aiParseResult.items.filter((it) => it.match_source === 'mapping_supplier').length
@@ -54,7 +59,14 @@ export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: Inv
         {aiParseResult.invoice_date ? `Дата: ${aiParseResult.invoice_date}.` : ''}
       </p>
       {totals?.diff === 0 ? (
-        <p className="mt-1 font-medium">Сумма строк сходится с «Итого»: {formatMoney(totals.lines_total)}</p>
+        <>
+          <p className="mt-1 font-medium">Сумма строк сходится с «Итого»: {formatMoney(totals.lines_total)}</p>
+          {totals.extra_total ? (
+            <p className="mt-1 text-foreground">
+              Ещё в накладной {formatMoney(totals.extra_total)}: {totals.extra_name || 'доп. расход'}. Это не товар, в приёмку не войдёт. Внесите отдельным расходом.
+            </p>
+          ) : null}
+        </>
       ) : totals?.diff != null ? (
         <p className="mt-1 font-medium text-rose-700 dark:text-rose-300">
           Сумма не сходится: в накладной {formatMoney(totals.invoice_total || 0)}, по строкам {formatMoney(totals.lines_total)}. Сверьте количество и цены с бумагой.
@@ -115,7 +127,13 @@ export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: Inv
             <div key={`${item.invoice_name}-${index}`} className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(240px,320px)]">
               <div className="min-w-0 text-foreground">
                 <p>{item.invoice_name} · {item.quantity} × {formatMoney(item.unit_cost)}</p>
-                <p className="text-[11px] text-muted-foreground">{item.matched_item_id ? item.match_note || 'ИИ не уверен' : 'Товар не найден в каталоге'}</p>
+                <p className="text-[11px] text-muted-foreground">{item.matched_item_id ? item.match_note || 'ИИ не уверен' : item.manual_item_id ? 'Товар выбран' : 'Товар не найден в каталоге'}</p>
+                {can('store-catalog.create') && creatingIndex !== index ? (
+                  <Button type="button" variant="outline" size="sm" className="mt-1 h-7 gap-1 text-[11px]" onClick={() => setCreatingIndex(index)}>
+                    <Plus className="h-3 w-3" />
+                    Создать товар
+                  </Button>
+                ) : null}
               </div>
               <NativeSelect
                 value={item.manual_item_id || ''}
@@ -130,6 +148,13 @@ export function ReceiptAiResult({ form, items }: { form: ReceiptForm; items: Inv
                   </option>
                 ))}
               </NativeSelect>
+              {creatingIndex === index ? (
+                <ReceiptAiNewItem
+                  item={item}
+                  onCreate={(payload) => form.createItemFromAiRow(index, payload)}
+                  onClose={() => setCreatingIndex(null)}
+                />
+              ) : null}
             </div>
           ))}
         </div>
